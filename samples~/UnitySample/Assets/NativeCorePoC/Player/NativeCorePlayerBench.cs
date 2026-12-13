@@ -1,0 +1,84 @@
+using System;
+using System.IO;
+using UnityEngine;
+
+namespace Unimetry.NativeCore
+{
+    /// <summary>
+    /// Runs <see cref="NativeCoreBench"/> once when a built player starts, then quits.
+    /// </summary>
+    public sealed class NativeCorePlayerBench : MonoBehaviour
+    {
+        private void Start()
+        {
+            var path = Path.Combine(Application.persistentDataPath, "native-core-bench.txt");
+            var arguments = Environment.GetCommandLineArgs();
+            for (var index = 0; index < arguments.Length - 1; index++)
+            {
+                if (arguments[index] == "--bench-out")
+                {
+                    path = arguments[index + 1];
+                }
+            }
+
+            try
+            {
+                var text = Run();
+                File.WriteAllText(path, text);
+                Debug.Log(text);
+                Application.Quit(0);
+            }
+            catch (Exception exception)
+            {
+                File.WriteAllText(path, exception.ToString());
+                Debug.LogException(exception);
+                Application.Quit(1);
+            }
+        }
+
+        private static string Run()
+        {
+            if (NativeCoreProbe.Version() != NativeCoreProbe.AbiVersion)
+            {
+                throw new InvalidOperationException("Unexpected native ABI " + NativeCoreProbe.Version());
+            }
+
+            if (NativeCoreProbe.Init() != NativeCoreProbe.Ok)
+            {
+                throw new InvalidOperationException("Native init failed.");
+            }
+
+            if (NativeCoreProbe.RegisterCounter("game.match.started", out var counterId) != NativeCoreProbe.Ok)
+            {
+                throw new InvalidOperationException("Counter registration failed.");
+            }
+
+            if (NativeCoreProbe.RegisterSpan("match.load", out var spanId) != NativeCoreProbe.Ok)
+            {
+                throw new InvalidOperationException("Span registration failed.");
+            }
+
+            var mode = "all";
+            var arguments = Environment.GetCommandLineArgs();
+            for (var index = 0; index < arguments.Length - 1; index++)
+            {
+                if (arguments[index] == "--bench-mode")
+                {
+                    mode = arguments[index + 1];
+                }
+            }
+
+            if (mode == "scenarios")
+            {
+                return NativeCoreScenarios.Measure(counterId, spanId);
+            }
+
+            if (mode == "memory")
+            {
+                return NativeCoreBench.Measure(counterId, spanId);
+            }
+
+            return NativeCoreBench.Measure(counterId, spanId) + "\n" + NativeCoreScenarios.Measure(counterId, spanId);
+        }
+    }
+}

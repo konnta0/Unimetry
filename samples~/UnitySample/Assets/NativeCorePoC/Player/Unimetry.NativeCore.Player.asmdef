@@ -1,0 +1,20 @@
+{
+  "name": "Unimetry.NativeCore.Player",
+  "rootNamespace": "Unimetry.NativeCore",
+  "references": [
+    "Unimetry.NativeCore.PoC",
+    "Unimetry.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor",
+    "macOSStandalone"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

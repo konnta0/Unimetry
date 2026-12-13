@@ -1,0 +1,17 @@
+{
+  "name": "Unimetry.NativeCore.PoC",
+  "rootNamespace": "Unimetry.NativeCore",
+  "references": [],
+  "includePlatforms": [
+    "Editor",
+    "macOSStandalone"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": true,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

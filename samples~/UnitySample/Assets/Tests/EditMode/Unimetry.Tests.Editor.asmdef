@@ -3,6 +3,8 @@
   "rootNamespace": "Unimetry.Tests",
   "references": [
     "Unimetry.Runtime",
+    "Unimetry.NativeCore.PoC",
+    "Unimetry.NativeCore.Player",
     "UniTask"
   ],
   "includePlatforms": [

@@ -4,6 +4,10 @@ Notable changes to Unimetry are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Added an editor-only native-core proof of concept under `Native~/core`. It is not called by the shipping runtime. `Native~/core/build.sh` builds the macOS dylib used by `NativeCorePoCTests`. The sample benchmark reports Unity Profiler GC allocation, GC counts and pause, native allocation counts, and process resident memory separately.
+
 ## [0.13.0] - 2026-12-04
 
 ### Added
