@@ -428,6 +428,18 @@ Phase 2 already shipped sharding, bounded producers, and batch pop. Phase 3 fini
 
 Editor Mono also reports 0 `GC.Alloc` on the Sync rows. All 10 IL2CPP runs (Release + Development) report 209 checks, 0 failed.
 
+# Phase 4: export pipeline (in progress)
+
+First slice (not yet wired into the shipping runtime):
+
+- Background worker woken by span queueing (condvar) with a poll fallback
+- OTLP/HTTP JSON encoding for finished spans (`export/otlp_json.rs`)
+- Bounded durable file queue with drop-oldest overflow (`export/disk.rs`)
+- Retry with exponential backoff and jitter
+- Null sink + FFI (`unimetry_export_start_null` / `stop` / `stats`, ABI 4) for measuring recording with the worker on
+
+Still to do: HTTP transport (UnityWebRequest callback), metrics/logs export, persistent-queue parity with the C# `PendingExport` store, and Phase 5 exporter-on regression rows.
+
 ## Comparison with System.Diagnostics.ActivitySource
 
 Unity does not ship `System.Diagnostics.DiagnosticSource`. The comparison therefore lives outside the default sample: `samples~/UnitySample/ActivityBench~/` holds the scenarios and an asmdef that references pinned NuGet DLLs; `bench/activity-bench.sh stage` copies them into `Assets/NativeCorePoC/ActivityBench` for one IL2CPP build and `unstage` removes them again. With the DLL in the player, the managed Unimetry runtime finds `System.Diagnostics.Activity` and reads `Activity.Current` by reflection on every span, so the default sample must not keep it. Raw runs: `results/activity-source/`. DiagnosticSource 8.0.1 (assembly version 8.0.0.0). Every run reports 107 checks, 0 failed.

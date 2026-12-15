@@ -235,6 +235,24 @@ namespace Unimetry.NativeCore
         [DllImport(__DllName, EntryPoint = "unimetry_dealloc_bytes", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern ulong unimetry_dealloc_bytes();
 
+        /// <summary>
+        ///  Starts a background exporter that drains finished spans into a null sink (encode + drop).
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_export_start_null", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_start_null();
+
+        /// <summary>
+        ///  Stops the background exporter and joins its thread.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_export_stop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_stop();
+
+        /// <summary>
+        ///  Reads export counters.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_export_stats", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_stats(ExportStatsRaw* @out);
+
 
     }
 
@@ -368,6 +386,18 @@ namespace Unimetry.NativeCore
         public ulong shards;
         public ulong histogram_drops;
         public ulong metric_drops;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct ExportStatsRaw
+    {
+        public ulong exported_batches;
+        public ulong exported_spans;
+        public ulong export_failures;
+        public ulong retries;
+        public ulong disk_enqueued;
+        public ulong disk_dropped;
+        public ulong wakeups;
     }
 
 

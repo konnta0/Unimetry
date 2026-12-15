@@ -2,8 +2,7 @@
 //!
 //! The crate holds the in-process part of telemetry: metrics, spans and logs. It stores
 //! records in preallocated, sharded memory and hands finished records to a consumer through
-//! bounded queues. It does not export anything yet. Export, persistence and retry come in a
-//! later phase.
+//! bounded queues. Phase 4 adds an optional background exporter (OTLP JSON, durable queue, retry).
 //!
 //! * Hot-path calls take numeric ids or handles. Names and attribute sets are copied once, when
 //!   they are registered.
@@ -17,6 +16,7 @@ pub mod alloc;
 pub mod baggage;
 pub mod clock;
 pub mod engine;
+pub mod export;
 pub mod ffi;
 pub mod ids;
 pub mod logs;

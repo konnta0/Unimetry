@@ -346,13 +346,17 @@ impl Engine {
         if handle == NON_RECORDING {
             return Ok(());
         }
-        self.spans.end(
+        let result = self.spans.end(
             self.epoch.load(Ordering::Relaxed),
             self.shard(),
             handle,
             self.baggage.current_id(),
             || self.clock.now_unix_nanos(),
-        )
+        );
+        if result.is_ok() {
+            crate::export::notify_span_queued();
+        }
+        result
     }
 
     pub fn span_set_status(&self, handle: u64, status: u32) -> Result<(), i32> {

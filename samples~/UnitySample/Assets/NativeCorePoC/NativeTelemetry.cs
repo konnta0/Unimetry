@@ -266,6 +266,31 @@ namespace Unimetry.NativeCore
         public int BodyBytes;
     }
 
+    /// <summary>Counters from the Phase 4 background exporter.</summary>
+    public struct NativeExportStats
+    {
+        /// <summary>Successfully sent batches.</summary>
+        public ulong ExportedBatches;
+
+        /// <summary>Spans included in those batches.</summary>
+        public ulong ExportedSpans;
+
+        /// <summary>Batches that failed after retries.</summary>
+        public ulong ExportFailures;
+
+        /// <summary>Retry attempts.</summary>
+        public ulong Retries;
+
+        /// <summary>Batches written to the durable queue.</summary>
+        public ulong DiskEnqueued;
+
+        /// <summary>Batches dropped from the durable queue.</summary>
+        public ulong DiskDropped;
+
+        /// <summary>Worker wakeups.</summary>
+        public ulong Wakeups;
+    }
+
     /// <summary>Counters kept by the native core.</summary>
     public struct NativeCoreStats
     {
@@ -732,6 +757,42 @@ namespace Unimetry.NativeCore
             }
 
             return written;
+        }
+
+        // ---- export (Phase 4) ------------------------------------------------------------
+
+        /// <summary>Starts the Phase 4 null exporter (encode finished spans and drop them).</summary>
+        /// <returns>0 on success.</returns>
+        public static int StartNullExport()
+        {
+            return NativeMethods.unimetry_export_start_null();
+        }
+
+        /// <summary>Stops the Phase 4 exporter.</summary>
+        /// <returns>0 on success.</returns>
+        public static int StopExport()
+        {
+            return NativeMethods.unimetry_export_stop();
+        }
+
+        /// <summary>Reads Phase 4 export counters.</summary>
+        /// <param name="stats">Receives the counters.</param>
+        /// <returns>0 on success.</returns>
+        public static int ReadExportStats(out NativeExportStats stats)
+        {
+            var raw = default(ExportStatsRaw);
+            var code = NativeMethods.unimetry_export_stats(&raw);
+            stats = new NativeExportStats
+            {
+                ExportedBatches = raw.exported_batches,
+                ExportedSpans = raw.exported_spans,
+                ExportFailures = raw.export_failures,
+                Retries = raw.retries,
+                DiskEnqueued = raw.disk_enqueued,
+                DiskDropped = raw.disk_dropped,
+                Wakeups = raw.wakeups,
+            };
+            return code;
         }
 
         // ---- baggage ---------------------------------------------------------------------

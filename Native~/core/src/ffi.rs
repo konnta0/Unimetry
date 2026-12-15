@@ -13,7 +13,7 @@ use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -188,7 +188,10 @@ pub unsafe extern "C" fn unimetry_init_with_config(config: *const InitConfigRaw)
 
 #[no_mangle]
 pub extern "C" fn unimetry_shutdown() -> i32 {
-    code(guard(|| crate::shutdown().map(|_| ())))
+    code(guard(|| {
+        crate::export::stop_process_exporter();
+        crate::shutdown().map(|_| ())
+    }))
 }
 
 #[no_mangle]
@@ -950,4 +953,57 @@ mod tests {
             assert_eq!(unimetry_span_pop_many(misaligned, 2), ERR_ARGUMENT);
         });
     }
+}
+
+// ---- export (Phase 4) --------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ExportStatsRaw {
+    pub exported_batches: u64,
+    pub exported_spans: u64,
+    pub export_failures: u64,
+    pub retries: u64,
+    pub disk_enqueued: u64,
+    pub disk_dropped: u64,
+    pub wakeups: u64,
+}
+
+/// Starts a background exporter that drains finished spans into a null sink (encode + drop).
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_export_start_null() -> i32 {
+    code(guard(|| {
+        let engine = crate::current().ok_or(ERR_STATE)?;
+        crate::export::start_null_process_exporter(engine)
+    }))
+}
+
+/// Stops the background exporter and joins its thread.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_export_stop() -> i32 {
+    code(guard(|| {
+        crate::export::stop_process_exporter();
+        Ok(())
+    }))
+}
+
+/// Reads export counters.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_export_stats(out: *mut ExportStatsRaw) -> i32 {
+    code(guard(|| {
+        if out.is_null() || !out.is_aligned() {
+            return Err(ERR_ARGUMENT);
+        }
+        let stats = crate::export::process_export_stats();
+        *out = ExportStatsRaw {
+            exported_batches: stats.exported_batches,
+            exported_spans: stats.exported_spans,
+            export_failures: stats.export_failures,
+            retries: stats.retries,
+            disk_enqueued: stats.disk_enqueued,
+            disk_dropped: stats.disk_dropped,
+            wakeups: stats.wakeups,
+        };
+        Ok(())
+    }))
 }
