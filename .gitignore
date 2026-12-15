@@ -107,3 +107,8 @@ samples~/UnitySample/Assets/Plugins/
 samples~/UnitySample/Assets/Plugins.meta
 samples~/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity
 samples~/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity.meta
+
+# Optional ActivitySource comparison (Native~/core/bench/activity-bench.sh); never commit the staged copy or the downloaded DLLs.
+samples~/UnitySample/Assets/NativeCorePoC/ActivityBench/
+samples~/UnitySample/Assets/NativeCorePoC/ActivityBench.meta
+samples~/UnitySample/ActivityBench~/Plugins/

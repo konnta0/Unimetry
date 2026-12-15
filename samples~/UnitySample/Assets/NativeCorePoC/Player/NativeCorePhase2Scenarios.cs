@@ -36,7 +36,7 @@ namespace Unimetry.NativeCore
 
         private static readonly int[] ThreadCounts = { 1, 2, 4, 8 };
 
-        private static readonly NativeConfig MainConfig = new NativeConfig
+        internal static readonly NativeConfig MainConfig = new NativeConfig
         {
             Shards = 8,
             MaxSeries = 512,
@@ -53,7 +53,7 @@ namespace Unimetry.NativeCore
             LogMaxMessageBytes = 512,
         };
 
-        private static int verifyFailures;
+        internal static int verifyFailures;
         private static long asyncMismatches;
         private static long threadOk;
         private static double collectedDuringRun;
@@ -471,7 +471,7 @@ namespace Unimetry.NativeCore
             report.Append(" lossy=").Append(dropped > 0 ? '1' : '0').Append('\n');
         }
 
-        private static void AppendNs(StringBuilder report, string key, double[] sorted, double fraction)
+        internal static void AppendNs(StringBuilder report, string key, double[] sorted, double fraction)
         {
             var index = (int)Math.Ceiling(fraction * sorted.Length) - 1;
             index = Math.Max(0, Math.Min(sorted.Length - 1, index));
@@ -879,7 +879,7 @@ namespace Unimetry.NativeCore
 
         // ---- helpers ---------------------------------------------------------------------
 
-        private static void Require(int code)
+        internal static void Require(int code)
         {
             if (code != 0)
             {
@@ -1017,7 +1017,7 @@ namespace Unimetry.NativeCore
             AppendVerify(report, name, expectedRecords, total);
         }
 
-        private static void AppendVerify(StringBuilder report, string name, double expected, double actual)
+        internal static void AppendVerify(StringBuilder report, string name, double expected, double actual)
         {
             var ok = expected.Equals(actual);
             if (!ok)
@@ -1031,7 +1031,7 @@ namespace Unimetry.NativeCore
             report.Append(" ok=").Append(ok ? '1' : '0').Append('\n');
         }
 
-        private static SpanOutcome SpanGroup(StringBuilder report, string group, bool relaxed, Action body, bool batch = true)
+        internal static SpanOutcome SpanGroup(StringBuilder report, string group, bool relaxed, Action body, bool batch = true)
         {
             var before = ReadStats();
             var drain = new SpanDrain(relaxed, batch);
@@ -1071,7 +1071,7 @@ namespace Unimetry.NativeCore
             };
         }
 
-        private struct SpanOutcome
+        internal struct SpanOutcome
         {
             internal long Started;
             internal long Unsampled;

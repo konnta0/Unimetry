@@ -72,6 +72,28 @@ namespace Unimetry.NativeCore
             report.Append(' ').Append(key).Append('=').Append(sorted[index].ToString("F0", CultureInfo.InvariantCulture));
         }
 
+        /// <summary>One managed span with no native call, for comparison rows in other benchmarks.</summary>
+        internal static int OneManagedSpan()
+        {
+            return OneSpan();
+        }
+
+        /// <summary>Installs a recorder that discards every export, or clears the recorder.</summary>
+        internal static void UseRecorder(bool discard)
+        {
+            TraceContext.Clear();
+            if (discard)
+            {
+                TraceContext.SetSpanRecorder(Discard);
+            }
+        }
+
+        /// <summary>Clears the managed trace context.</summary>
+        internal static void ClearManaged()
+        {
+            TraceContext.Clear();
+        }
+
         private static int OneSpan()
         {
             var span = TraceContext.Start("managed.fast_path");

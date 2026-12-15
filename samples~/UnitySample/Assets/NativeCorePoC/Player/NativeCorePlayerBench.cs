@@ -78,6 +78,16 @@ namespace Unimetry.NativeCore
                 return NativeCoreManagedScenarios.Measure();
             }
 
+            if (mode == "activity")
+            {
+                if (NativeCoreHooks.ActivityScenarios == null)
+                {
+                    throw new InvalidOperationException("The ActivitySource scenarios are not in this build. Use Native~/core/bench/run-activity.sh.");
+                }
+
+                return NativeCoreHooks.ActivityScenarios();
+            }
+
             if (mode == "phase2")
             {
                 return NativeCorePhase2Scenarios.Measure();

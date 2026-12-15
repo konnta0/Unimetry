@@ -409,6 +409,62 @@ p50 and p99 come from batches (counter 32 per timer read, unsampled span 8, span
 - Phase 3: shard-count and histogram tuning, consumer design (signal wake, a consumer per shard group, QoS), the thread-static ambient span fast path, arena logs if memory demands it, a dynamic-attribute path faster than C#.
 - Phase 4: exporter. Phase 6: full platform support and distribution.
 
+## Comparison with System.Diagnostics.ActivitySource
+
+Unity does not ship `System.Diagnostics.DiagnosticSource`. The comparison therefore lives outside the default sample: `samples~/UnitySample/ActivityBench~/` holds the scenarios and an asmdef that references pinned NuGet DLLs; `bench/activity-bench.sh stage` copies them into `Assets/NativeCorePoC/ActivityBench` for one IL2CPP build and `unstage` removes them again. With the DLL in the player, the managed Unimetry runtime finds `System.Diagnostics.Activity` and reads `Activity.Current` by reflection on every span, so the default sample must not keep it. Raw runs: `results/activity-source/`. DiagnosticSource 8.0.1 (assembly version 8.0.0.0). Every run reports 107 checks, 0 failed.
+
+The Activity side uses one `ActivitySource` and an `ActivityListener`. Four sampling outcomes are measured: no listener at all, `ActivitySamplingResult.None` (sampled out), `PropagationData`, and `AllData` with an `ActivityStopped` counter. The native side uses the same loops: explicit-context AlwaysOn, ambient AlwaysOn, and AlwaysOff. There is no Activity "consumer thread"; finished activities are counted in the listener and then become GC garbage. The native AlwaysOn rows use the same batch-pop consumer as Phase 2, so under back-to-back producers they can drop (and do, at 4 and 8 threads). That difference is part of the comparison: Activity keeps every sampled span in the managed heap; the native core uses a bounded queue.
+
+### Per operation, IL2CPP Release (median of 5)
+
+| Path | ns/op | gen0 collections / 200k ops | Managed bytes / 200k ops (Development) |
+| --- | ---: | ---: | ---: |
+| Activity, no listener | 9 | 0 | 0 |
+| Activity, Sample = None | 267 | 527 | 33.6 MB (~168 B/op) |
+| Activity, PropagationData | 1,461 | 2,632 | 177.6 MB (~888 B/op) |
+| Activity, AllData | 1,470 | 2,606 | 177.6 MB (~888 B/op) |
+| Activity, AllData, nest 4 | 5,643 | 10,596 | 734.4 MB (~3.7 KB per nest) |
+| Native explicit AlwaysOn | 89 | 0 | 0 |
+| Native ambient AlwaysOn | 819 | 1,479 | 102.4 MB (~512 B/op, AsyncLocal) |
+| Native explicit AlwaysOff | 20 | 0 | 0 |
+| Unimetry C# (recorder discard), DiagnosticSource loaded | 6,223 | 667 / 20k | 43.1 MB / 20k |
+| Unimetry C# (no recorder), DiagnosticSource loaded | 5,320 | 591 / 20k | 37.5 MB / 20k |
+
+Development `GC.Alloc` counts hit the Profiler's 262,144 sample cap on every allocating row, so the byte column is the allocation signal. The Release rows report `-1` for managed allocation; use Development for bytes and Release for time.
+
+Reading the table:
+
+1. The fair "recording" comparison is Activity AllData against native AlwaysOn explicit: 1,470 ns against 89 ns (about 16×), and about 888 B against 0 B per span. Native ambient (819 ns, 512 B) is still about half of Activity AllData and still allocates, because of `AsyncLocal`.
+2. The fair "not recording" comparison is Activity Sample = None against native AlwaysOff: 267 ns against 20 ns (about 13×). Sample = None still allocates about 168 B per call and causes 527 gen0 collections over 200k operations; AlwaysOff allocates nothing. Activity with no listener at all is 9 ns and 0 B, but that means nothing is listening and nothing can ever be exported, so it is not a production configuration.
+3. Loading DiagnosticSource into the player does not change the managed Unimetry cost in a meaningful way (5.3 to 6.2 µs here against 5.7 to 6.7 µs in the Phase 2 managed-fastpath after run). The reflection lookup for `Activity.Current` stays cheap when Current is null.
+
+### Latency (p50 / p99), IL2CPP Release, 1 thread
+
+| Row | p50 | p99 | attempted | dropped | lossy |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Activity, no listener (batch 32) | 6 | 9 | 1,280,000 | 0 | 0/5 |
+| Activity, Sample = None (batch 32) | 163 | 1,644 | 1,280,000 | 0 | 0/5 |
+| Activity, AllData | 800 | 46,000 | 40,000 | 0 | 0/5 |
+| Native explicit AlwaysOn | 100 | 200 | 40,000 | 0 | 0/5 |
+| Native ambient AlwaysOn | 500 | 2,200 | 40,000 | 0 | 0/5 |
+| Native AlwaysOff (batch 8) | 25 | 38 | 320,000 | 0 | 0/5 |
+
+At 4 and 8 threads Activity AllData never drops (p50 rises to 10.7 µs and 22.2 µs); native explicit AlwaysOn keeps p50 at 100 ns and drops a fraction of the queue (3 of 5 runs at 4 threads, all 5 at 8). See the Phase 2 span-throughput note: the drop is the bounded queue under an unrealistic producer rate, and at 6,000 spans/s none are dropped.
+
+### 100 spans per frame, IL2CPP Release
+
+| Series | work p50 | work p99 | gen0 / 30 s |
+| --- | ---: | ---: | ---: |
+| Activity AllData | 239 µs | 604 µs | 941 |
+| Activity Sample = None | 33 µs | 243 µs | 186 |
+| Native explicit AlwaysOn | 9 µs | 26 µs | 0 |
+
+Activity AllData's frame p99 is about 23× the native explicit row and misses the 100 µs target; Sample = None also misses it. Native meets it.
+
+### Decision for the Unity hot path
+
+ActivitySource is not a substitute for the native core on Unity's hot path. It is 13 to 16× slower on the fair comparisons, allocates on every sampled span and also when Sample returns None, and its frame loop is well above 100 µs at p99. It remains a reasonable choice on a .NET server where DiagnosticSource is already loaded and GC is budgeted for. The native core stays the candidate for the Unity runtime; Activity bridging, if needed, belongs beside the exporter (Phase 4), not on the recording path. This comparison does not change the Phase 1 baseline.
+
 ## Differences from the C# runtime
 
 - An `Int` and a `Long` attribute with the same value form one series in the native core; the C# buffer keeps them as separate series.
@@ -441,4 +497,4 @@ BENCH_MODE=phase2 Native~/core/bench/run-player.sh 5 my-label --development
 cd Native~/core/compare && cargo run --release
 ```
 
-`BENCH_MODE` (players only) takes `phase2`, `scenarios`, `memory`, or `all`; the Editor script takes a `TESTS` filter. `UNIMETRY_BENCH_NO_DRAIN=1` runs the span groups without a consumer thread (used for the frame-loop diagnosis). The macOS 26 SDK note above applies to the IL2CPP builds.
+`BENCH_MODE` (players only) takes `phase2`, `scenarios`, `memory`, `managed`, `activity`, or `all`; the Editor script takes a `TESTS` filter. `UNIMETRY_BENCH_NO_DRAIN=1` runs the span groups without a consumer thread (used for the frame-loop diagnosis). The ActivitySource comparison needs `bench/activity-bench.sh stage` before the IL2CPP build and `unstage` after; see that script for the sequence. The macOS 26 SDK note above applies to the IL2CPP builds.
