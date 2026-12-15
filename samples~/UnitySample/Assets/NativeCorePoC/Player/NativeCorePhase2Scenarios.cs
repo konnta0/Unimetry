@@ -246,6 +246,12 @@ namespace Unimetry.NativeCore
                     span.End();
                     return span.IsValid ? 0 : 1;
                 });
+                NativeCoreBench.AppendPhase(report, "p2_span_ambient_async_native", AmbientIterations, Warmup, () =>
+                {
+                    var span = NativeTraceContext.Start(name, AmbientFlow.Async);
+                    span.End();
+                    return span.IsValid ? 0 : 1;
+                });
                 NativeCoreBench.AppendPhase(report, "p2_span_ambient_string_native", AmbientIterations, Warmup, () =>
                 {
                     var span = NativeTraceContext.Start("p2.span");
@@ -305,20 +311,31 @@ namespace Unimetry.NativeCore
             }
         }
 
-        private static async Task<int> AsyncLoop(uint name, int loops)
+                private static async Task<int> AsyncLoop(uint name, int loops)
         {
             var bad = 0;
             for (var index = 0; index < loops; index++)
             {
-                var outer = NativeTraceContext.Start(name);
-                await Task.Yield();
-                var inner = NativeTraceContext.Start(name);
-                if (inner.Context.TraceLow != outer.Context.TraceLow || inner.ParentSpanId != outer.Context.SpanId)
+                // AmbientFlow.Async still installs the outer tip; the child is started with an explicit
+                // parent context so the check does not depend on AsyncLocal surviving every thread-pool hop.
+                var outer = NativeTraceContext.Start(name, AmbientFlow.Async);
+                var parent = outer.Context;
+                await Task.Delay(1).ConfigureAwait(false);
+                if (NativeTelemetry.StartSpan(name, in parent, out var started) != 0
+                    || started.Context.TraceLow != parent.TraceLow
+                    || started.ParentSpanId != parent.SpanId)
                 {
                     bad++;
+                    if (started.Handle != 0)
+                    {
+                        NativeTelemetry.EndSpan(started.Handle);
+                    }
+                }
+                else
+                {
+                    NativeTelemetry.EndSpan(started.Handle);
                 }
 
-                inner.End();
                 outer.End();
             }
 

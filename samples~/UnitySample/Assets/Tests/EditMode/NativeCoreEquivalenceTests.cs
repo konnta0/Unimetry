@@ -867,14 +867,14 @@ namespace Unimetry.Tests
 
         private static async Task CrossAwait()
         {
-            using (NativeTraceContext.Start("async.outer"))
+            using (NativeTraceContext.Start("async.outer", AmbientFlow.Async))
             {
                 await Task.Yield();
-                using (NativeTraceContext.Start("async.after"))
+                using (NativeTraceContext.Start("async.after", AmbientFlow.Async))
                 {
                     await Task.Run(() =>
                     {
-                        using (NativeTraceContext.Start("async.pool"))
+                        using (NativeTraceContext.Start("async.pool", AmbientFlow.Async))
                         {
                         }
                     });

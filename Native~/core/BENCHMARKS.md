@@ -170,10 +170,10 @@ Steady hot path means: after initialization and registration, with preregistered
 | Target | Result | Status |
 | --- | --- | --- |
 | Counter at most 50 ns | 6 ns (preregistered id); up/down 6, gauge 5, histogram 7 | met |
-| Span at most 500 ns | explicit-context API 113 to 137 ns (plain, nested 4, baggage 5 and 8); p99 200 and 400 ns and p99.9 300 and 400 ns at 1 and 2 threads (the lossless latency rows; the 4 and 8 thread rows lost spans in some runs); ambient (`AsyncLocal`) API about 0.9 µs | met for the explicit API, not met for the ambient API |
-| Unsampled span at most 50 ns | 20 ns (explicit; p99 38 ns at 1 and 2 threads, 63 and 75 ns at 4 and 8 threads, which is above 50 ns at the tail); child of an unsampled parent 13 ns; ambient API 816 ns | met for the explicit API, not met for the ambient API |
+| Span at most 500 ns | explicit-context API 113 to 137 ns; ambient Sync (thread-static + frame pool) 301 ns; ambient Async (`AsyncLocal`) 1.7 µs | met for explicit and ambient Sync; not met for ambient Async |
+| Unsampled span at most 50 ns | 20 ns (explicit); ambient Sync 93 ns (0 alloc); ambient Async still ~1 µs | met for explicit; ambient Sync meets 0 alloc but not 50 ns; ambient Async not met |
 | 100 spans per frame p99 at most 100 µs | with the consumer thread polling every 1 ms and popping in batches of up to 128: p50 9 µs, p99 21 µs (19 µs in Development), no span dropped; round 1 with one pop per FFI call had p99 488 µs. p99.9 is 1.2 to 6 ms and the maximum 9 to 21 ms, the same order as with no consumer (3.2 ms, 8 ms) and as the C# row (27 ms), so those tails are host scheduling | met at p99; p99.9 and max are not met and not caused by the consumer |
-| Managed allocation 0 in steady hot path | 0 for preregistered metrics, explicit spans, unsampled explicit spans, logs; the ambient span API allocates 7 times and 512 B per span | met for those paths, not met for the ambient API |
+| Managed allocation 0 in steady hot path | 0 for preregistered metrics, explicit spans, unsampled explicit/ambient Sync, logs; ambient Async still allocates (~1 KB/span) | met except ambient Async |
 | Native allocation 0 in steady hot path | 0 allocations, 0 bytes on every row | met |
 | 4-thread total throughput at least 1 thread | counter 5 to 1 ns/op, histogram 7 to 1, unsampled span 21 to 8, all lossless. Sampled span 110 to 31 ns/op as issued, but 41% of the spans were dropped at 4 threads (see below), so it is counted by delivered spans: 110 to 56 ns per delivered span. Cross-thread end 152 to 180 ns/op | met for counter, histogram, unsampled; met for sampled spans only by delivered count, and the producers outrun the consumer; not met for cross-thread end |
 
@@ -279,8 +279,9 @@ What B costs: the dynamic attribute lookup is 3 times slower than the SDK's (369
 
 | Target | Cause | Plan |
 | --- | --- | --- |
-| Ambient span API at most 500 ns with 0 managed allocation | `AsyncLocal<T>.Value` set and restore creates a new `ExecutionContext` and value map each time: 7 allocations, 512 B per span | The explicit-context API (`StartSpan(nameId, in parent, out started)`) meets the targets today. Plan: a thread-static fast path for synchronous nesting, with `AsyncLocal` used only when a span crosses an `await` (captured through an explicit API), then measure again |
-| Unsampled ambient span at most 50 ns, 0 allocation | The same `AsyncLocal` cost; unsampled spans must still be visible to children for `ParentBased` | The same plan |
+| Ambient Sync span at most 500 ns with 0 managed allocation | Done in Phase 3: thread-static stack + frame pool. IL2CPP Release 301 ns, 0 alloc (`results/phase3-ambient/`). Default `Start` is Sync | Met |
+| Unsampled ambient Sync at most 50 ns, 0 allocation | 0 alloc met (93 ns). Remains above 50 ns because the ambient wrapper still crosses FFI and maintains the frame stack; explicit AlwaysOff is 20 ns | 0 alloc met; 50 ns not met. Further cuts are optional |
+| Ambient Async span (`AmbientFlow.Async`) | Still uses `AsyncLocal`; 1.7 µs and ~1 KB/span | Use only across `await`. Not a steady hot-path target |
 | 100 spans per frame p99 at most 100 µs with a consumer thread | Round 1 (one pop per FFI call, polling every 1 ms) gave p99 488 µs. Round 2 pops up to 128 spans per call and gives p99 21 µs, 0 dropped. The consumer's FFI traffic was the likely cause, but the batch change was made together with the bounded-producer changes and the two were not separated | Met at p99. p99.9 (1.2 to 6 ms) and max (9 to 21 ms) match the no-consumer and C# rows, which points at host scheduling and was not tested further. Plan: signal-based consumer wake and lower thread QoS, measured on a device with a real exporter cadence |
 | 4-thread cross-thread end at least 1 thread | 87 ns of the 203 ns is the harness's own `ConcurrentQueue` handoff (15 ns at one thread); the native part is 116 ns against 104 ns at one thread | Treated as a harness limit. Replace the handoff with a preallocated ring in the benchmark to confirm |
 | Spans delivered under 2 or more fast producers and one consumer | The span queue is bounded and never blocks. One consumer cannot read 100 million spans per second. Dropped of started, Release, round 2, median (min to max): 2 threads 2% (0 to 8), 4 threads 41% (34 to 54), 8 threads 72% (67 to 78). Round 1 with one record per pop: 4% to 13%, 51% to 71%, about 80%. Batch pop helped (single pop in round 2: 3%, 67%, 81%) and did not fix it | The drop is the designed outcome of a bounded queue. Options for Phase 3: a consumer per shard group, a larger `SpanQueuePerShard`, a drain that does less per span. None of this is needed at 6,000 spans per second |
@@ -406,8 +407,26 @@ p50 and p99 come from batches (counter 32 per timer read, unsampled span 8, span
 
 ### Phase 3 and Phase 6 scope
 
-- Phase 3: shard-count and histogram tuning, consumer design (signal wake, a consumer per shard group, QoS), the thread-static ambient span fast path, arena logs if memory demands it, a dynamic-attribute path faster than C#.
+- Phase 3 (in progress): thread-static ambient Sync path done (see above). Still open: shard-count / histogram fine-tuning, signal-based consumer (frame p99 already met with batch pop), arena logs if device memory demands it, dynamic-attribute path faster than C#, unsampled ambient ≤50 ns.
 - Phase 4: exporter. Phase 6: full platform support and distribution.
+
+
+# Phase 3: multi-thread and ambient tuning
+
+Phase 2 already shipped sharding, bounded producers, and batch pop. Phase 3 finishes the remaining hot-path gaps. The shipping runtime is still not switched.
+
+## Ambient Sync fast path
+
+`NativeTraceContext` keeps a thread-static stack and a per-thread frame pool. Default `Start` is `AmbientFlow.Sync` and does not touch `AsyncLocal`. `AmbientFlow.Async` or `PublishAsync()` writes `AsyncLocal` for `await`. Results in `results/phase3-ambient/` (median of 5, IL2CPP Release):
+
+| Row | Before (Phase 2) | After (Phase 3) |
+| --- | ---: | ---: |
+| ambient id (Sync) | 901 ns, 7 alloc / 512 B | **301 ns, 0 alloc** |
+| unsampled ambient | 816 ns, allocates | **93 ns, 0 alloc** |
+| ambient Async | (same as Sync then) | 1,711 ns, still allocates |
+| explicit AlwaysOn / AlwaysOff | 113 / 20 ns | unchanged |
+
+Editor Mono also reports 0 `GC.Alloc` on the Sync rows. All 10 IL2CPP runs (Release + Development) report 209 checks, 0 failed.
 
 ## Comparison with System.Diagnostics.ActivitySource
 

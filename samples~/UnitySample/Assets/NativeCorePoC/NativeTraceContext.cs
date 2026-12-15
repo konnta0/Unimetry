@@ -70,26 +70,56 @@ namespace Unimetry.NativeCore
     }
 
     /// <summary>
-    /// Ambient trace context for the native core. It mirrors the managed <c>TraceContext</c>:
-    /// a stack of frames kept in <see cref="AsyncLocal{T}"/>, so it follows <c>await</c>.
-    /// Starting a span costs one frame object and the <see cref="AsyncLocal{T}"/> write.
-    /// Code that cannot afford that passes a <see cref="NativeSpanContext"/> to
+    /// How ambient context is stored for a span.
+    /// </summary>
+    public enum AmbientFlow
+    {
+        /// <summary>
+        /// Thread-static stack only. Synchronous nesting is allocation-free after the first frame is pooled.
+        /// Does not follow <c>await</c> unless <see cref="NativeTraceContext.PublishAsync"/> was called, or a parent
+        /// already lived in <see cref="AsyncLocal{T}"/>.
+        /// </summary>
+        Sync = 0,
+
+        /// <summary>
+        /// Also writes <see cref="AsyncLocal{T}"/> so the context follows <c>await</c>. Allocates an execution-context
+        /// frame on each start and end.
+        /// </summary>
+        Async = 1,
+    }
+
+    /// <summary>
+    /// Ambient trace context for the native core. Synchronous nesting uses a thread-static stack and a per-thread
+    /// frame pool so the steady hot path allocates nothing. <see cref="AsyncLocal{T}"/> is written only for
+    /// <see cref="AmbientFlow.Async"/>, after <see cref="PublishAsync"/>, or when continuing a flow that already
+    /// crossed an <c>await</c>. Code that cannot afford ambient cost passes a <see cref="NativeSpanContext"/> to
     /// <see cref="NativeTelemetry.StartSpan(uint, in NativeSpanContext, out NativeSpanStart)"/> instead.
     /// </summary>
     public static class NativeTraceContext
     {
         private const string OverflowName = "(overflow)";
+        private const int MaxPooledFrames = 64;
 
         private static readonly AsyncLocal<Frame> Slot = new AsyncLocal<Frame>();
+        private static readonly AsyncLocal<NativeSpanContext> AsyncTip = new AsyncLocal<NativeSpanContext>();
         private static readonly ConcurrentDictionary<string, uint> Names = new ConcurrentDictionary<string, uint>(StringComparer.Ordinal);
         private static volatile uint overflowId;
+
+        [ThreadStatic]
+        private static Frame syncCurrent;
+
+        [ThreadStatic]
+        private static Frame framePool;
+
+        [ThreadStatic]
+        private static int framePoolCount;
 
         /// <summary>Gets the context of the innermost span in the current flow.</summary>
         /// <param name="context">Receives the context.</param>
         /// <returns>Whether a span is active.</returns>
         public static bool TryGetCurrent(out NativeSpanContext context)
         {
-            var current = Slot.Value;
+            var current = CurrentFrame();
             if (current == null)
             {
                 context = default;
@@ -98,6 +128,28 @@ namespace Unimetry.NativeCore
 
             context = current.Context;
             return true;
+        }
+
+        /// <summary>
+        /// Publishes the thread-static tip into <see cref="AsyncLocal{T}"/> so it follows the next <c>await</c>.
+        /// No-op when there is no ambient span on this thread.
+        /// </summary>
+        public static void PublishAsync()
+        {
+            var tip = syncCurrent;
+            if (tip == null)
+            {
+                return;
+            }
+
+            if (!tip.LinkedAsync)
+            {
+                tip.PreviousAsync = Slot.Value;
+                tip.LinkedAsync = true;
+            }
+
+            Slot.Value = tip;
+            AsyncTip.Value = tip.Context;
         }
 
         /// <summary>Resolves a span name to an id. Allocates only the first time a name is seen.</summary>
@@ -113,35 +165,84 @@ namespace Unimetry.NativeCore
             return RegisterName(name);
         }
 
-        /// <summary>Starts a span under the current context. Resolving the name costs one hash of the string.</summary>
+        /// <summary>Starts a span under the current context with <see cref="AmbientFlow.Sync"/>.</summary>
         /// <param name="name">Span name.</param>
         /// <returns>The span. Dispose it to end it.</returns>
         public static NativeSpan Start(string name)
         {
-            return Start(NameId(name));
+            return Start(NameId(name), AmbientFlow.Sync);
         }
 
-        /// <summary>Starts a span under the current context with a name id resolved earlier.</summary>
+        /// <summary>Starts a span under the current context with the given flow.</summary>
+        /// <param name="name">Span name.</param>
+        /// <param name="flow">Whether the span must follow <c>await</c>.</param>
+        /// <returns>The span. Dispose it to end it.</returns>
+        public static NativeSpan Start(string name, AmbientFlow flow)
+        {
+            return Start(NameId(name), flow);
+        }
+
+        /// <summary>Starts a span under the current context with <see cref="AmbientFlow.Sync"/>.</summary>
         /// <param name="nameId">Id from <see cref="NameId"/>.</param>
         /// <returns>The span. Dispose it to end it.</returns>
         public static NativeSpan Start(uint nameId)
         {
-            var current = Slot.Value;
+            return Start(nameId, AmbientFlow.Sync);
+        }
+
+        /// <summary>Starts a span under the current context with the given flow.</summary>
+        /// <param name="nameId">Id from <see cref="NameId"/>.</param>
+        /// <param name="flow">Whether the span must follow <c>await</c>.</param>
+        /// <returns>The span. Dispose it to end it.</returns>
+        public static NativeSpan Start(uint nameId, AmbientFlow flow)
+        {
+            var previousSync = syncCurrent;
+            var previousAsync = Slot.Value;
+            NativeSpanContext parentContext = default;
+            var hasParent = false;
+            if (previousSync != null)
+            {
+                parentContext = previousSync.Context;
+                hasParent = true;
+            }
+            else if (previousAsync != null)
+            {
+                parentContext = previousAsync.Context;
+                hasParent = true;
+            }
+            else
+            {
+                var tip = AsyncTip.Value;
+                if (tip.IsValid)
+                {
+                    parentContext = tip;
+                    hasParent = true;
+                }
+            }
+
             NativeSpanStart started;
-            var code = current != null
-                ? NativeTelemetry.StartSpan(nameId, in current.Context, out started)
+            var code = hasParent
+                ? NativeTelemetry.StartSpan(nameId, in parentContext, out started)
                 : NativeTelemetry.StartSpan(nameId, out started);
             if (code != 0)
             {
                 return default;
             }
 
-            var frame = new Frame
+            // Continue an async flow automatically: after await, sync is empty and Slot still holds the parent.
+            var linkAsync = flow == AmbientFlow.Async || previousAsync != null || AsyncTip.Value.IsValid;
+            var frame = RentFrame();
+            frame.Context = started.Context;
+            frame.PreviousSync = previousSync;
+            frame.PreviousAsync = previousAsync;
+            frame.LinkedAsync = linkAsync;
+            syncCurrent = frame;
+            if (linkAsync)
             {
-                Context = started.Context,
-                Previous = current,
-            };
-            Slot.Value = frame;
+                Slot.Value = frame;
+                AsyncTip.Value = started.Context;
+            }
+
             return new NativeSpan(started.Handle, frame, started.Context, started.ParentSpanId, started.Recorded);
         }
 
@@ -155,18 +256,27 @@ namespace Unimetry.NativeCore
                 return;
             }
 
-            if (ReferenceEquals(Slot.Value, frame))
+            if (ReferenceEquals(syncCurrent, frame))
             {
-                Slot.Value = frame.Previous;
+                syncCurrent = frame.PreviousSync;
             }
 
+            if (frame.LinkedAsync && ReferenceEquals(Slot.Value, frame))
+            {
+                Slot.Value = frame.PreviousAsync;
+                AsyncTip.Value = frame.PreviousAsync != null ? frame.PreviousAsync.Context : default;
+            }
+
+            ReturnFrame(frame);
             NativeTelemetry.EndSpan(span.Handle);
         }
 
-        /// <summary>Clears the context of the current flow.</summary>
+        /// <summary>Clears the context of the current flow on this thread and in <see cref="AsyncLocal{T}"/>.</summary>
         public static void Clear()
         {
+            syncCurrent = null;
             Slot.Value = null;
+            AsyncTip.Value = default;
         }
 
         /// <summary>Forgets the cached name ids. Called when the native core starts or stops.</summary>
@@ -211,18 +321,22 @@ namespace Unimetry.NativeCore
                 return false;
             }
 
-            Slot.Value = new Frame
+            var frame = RentFrame();
+            frame.Context = new NativeSpanContext
             {
-                Context = new NativeSpanContext
-                {
-                    TraceHigh = high,
-                    TraceLow = low,
-                    SpanId = span,
-                    Sampled = (flags & 1) != 0,
-                    Remote = true,
-                },
-                Previous = null,
+                TraceHigh = high,
+                TraceLow = low,
+                SpanId = span,
+                Sampled = (flags & 1) != 0,
+                Remote = true,
             };
+            frame.PreviousSync = null;
+            frame.PreviousAsync = null;
+            // Remote parents often feed an async entry; keep both so either path can see them.
+            frame.LinkedAsync = true;
+            syncCurrent = frame;
+            Slot.Value = frame;
+            AsyncTip.Value = frame.Context;
             return true;
         }
 
@@ -237,6 +351,44 @@ namespace Unimetry.NativeCore
             }
 
             return "00-" + context.TraceIdHex + "-" + context.SpanIdHex + (context.Sampled ? "-01" : "-00");
+        }
+
+        private static Frame CurrentFrame()
+        {
+            return syncCurrent ?? Slot.Value;
+        }
+
+        private static Frame RentFrame()
+        {
+            var head = framePool;
+            if (head == null)
+            {
+                return new Frame();
+            }
+
+            framePool = head.PreviousSync;
+            framePoolCount--;
+            head.PreviousSync = null;
+            head.PreviousAsync = null;
+            head.LinkedAsync = false;
+            head.Context = default;
+            return head;
+        }
+
+        private static void ReturnFrame(Frame frame)
+        {
+            frame.Context = default;
+            frame.PreviousAsync = null;
+            frame.LinkedAsync = false;
+            if (framePoolCount >= MaxPooledFrames)
+            {
+                frame.PreviousSync = null;
+                return;
+            }
+
+            frame.PreviousSync = framePool;
+            framePool = frame;
+            framePoolCount++;
         }
 
         private static uint RegisterName(string name)
@@ -276,7 +428,9 @@ namespace Unimetry.NativeCore
         internal sealed class Frame
         {
             public NativeSpanContext Context;
-            public Frame Previous;
+            public Frame PreviousSync;
+            public Frame PreviousAsync;
+            public bool LinkedAsync;
         }
     }
 }
