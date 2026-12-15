@@ -498,6 +498,7 @@ namespace Unimetry.NativeCore
             NativeCoreBench.AppendLong(report, "work_p50_us", Percentile(workSorted, 0.50));
             NativeCoreBench.AppendLong(report, "work_p95_us", Percentile(workSorted, 0.95));
             NativeCoreBench.AppendLong(report, "work_p99_us", Percentile(workSorted, 0.99));
+            NativeCoreBench.AppendLong(report, "work_p999_us", Percentile(workSorted, 0.999));
             NativeCoreBench.AppendLong(report, "work_max_us", ToMicroseconds(workSorted[frames - 1]));
             NativeCoreBench.AppendLong(report, "work_over_16667us", overBudget);
             NativeCoreBench.AppendLong(report, "interval_p50_us", Percentile(intervalSorted, 0.50));

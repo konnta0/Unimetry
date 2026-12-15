@@ -1,0 +1,113 @@
+#!/bin/sh
+# Platform technical validation for the native core (Phase 2 to 3 spike; full platform support
+# and distribution are Phase 6). For each platform it builds the library and, where this
+# machine can run it, loads it and makes a minimal C ABI round trip (platform/smoke.c).
+#
+#   platform/check.sh [host|ios-sim|ios-device|android|windows]...   (default: all)
+#
+# Needs: rustup targets aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-linux-android,
+# x86_64-pc-windows-gnu, x86_64-pc-windows-msvc; full Xcode (DEVELOPER_DIR is set below when it
+# is in /Applications); an Android NDK (ANDROID_NDK_HOME, or Unity's bundled one). Each step prints
+# PASS, BUILD-ONLY (built and inspected but cannot run here), or SKIP with the reason.
+set -u
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+core=$(CDPATH= cd -- "$here/.." && pwd)
+cd "$core"
+out="${TMPDIR:-/tmp}/unimetry-platform"
+mkdir -p "$out"
+if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+  DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  export DEVELOPER_DIR
+fi
+expect_abi=$(sed -n 's/^pub const ABI_VERSION: u32 = \([0-9]*\);/\1/p' src/ffi.rs)
+cflags="-O2 -Wall -Wextra -DEXPECT_ABI=$expect_abi"
+failed=0
+
+report() { printf '%-12s %s\n' "$1" "$2"; }
+
+host() {
+  cargo build --release >/dev/null 2>&1 || { report host "FAIL build"; failed=1; return; }
+  arch=x86_64
+  case "$(rustc -vV | sed -n 's/^host: //p')" in aarch64-*) arch=arm64 ;; esac
+  clang -arch "$arch" $cflags -o "$out/smoke-host" platform/smoke.c &&
+    "$out/smoke-host" target/release/libunimetry_core.dylib && report host "PASS dlopen + ABI round trip" ||
+    { report host "FAIL"; failed=1; }
+}
+
+ios_sim() {
+  command -v xcrun >/dev/null && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 || { report ios-sim "SKIP full Xcode not found"; return; }
+  cargo build --release --target aarch64-apple-ios-sim >/dev/null 2>&1 || { report ios-sim "FAIL build"; failed=1; return; }
+  sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+  xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=13.0 -isysroot "$sdk" $cflags -DSTATIC_LINK \
+    platform/smoke.c target/aarch64-apple-ios-sim/release/libunimetry_core.a -o "$out/smoke-ios-sim" || { report ios-sim "FAIL link"; failed=1; return; }
+  udid=$(xcrun simctl list devices available | sed -n 's/.*iPhone[^(]*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -n 1)
+  [ -n "$udid" ] || { report ios-sim "BUILD-ONLY no simulator device"; return; }
+  xcrun simctl boot "$udid" >/dev/null 2>&1
+  xcrun simctl bootstatus "$udid" >/dev/null 2>&1
+  if xcrun simctl spawn "$udid" "$out/smoke-ios-sim"; then
+    report ios-sim "PASS static link (__Internal style) + ABI round trip in the iOS simulator"
+  else
+    report ios-sim "FAIL run"; failed=1
+  fi
+  xcrun simctl shutdown "$udid" >/dev/null 2>&1
+}
+
+ios_device() {
+  command -v xcrun >/dev/null && xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || { report ios-device "SKIP full Xcode not found"; return; }
+  cargo build --release --target aarch64-apple-ios >/dev/null 2>&1 || { report ios-device "FAIL build"; failed=1; return; }
+  sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+  xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=13.0 -isysroot "$sdk" $cflags -DSTATIC_LINK \
+    platform/smoke.c target/aarch64-apple-ios/release/libunimetry_core.a -o "$out/smoke-ios-device" &&
+    report ios-device "BUILD-ONLY static library links into an arm64 iOS executable (needs a device to run)" ||
+    { report ios-device "FAIL link"; failed=1; }
+}
+
+android() {
+  ndk="${ANDROID_NDK_HOME:-}"
+  if [ -z "$ndk" ]; then
+    # The NDK of the oldest Unity this package supports (2021.3) is the strictest case.
+    for candidate in /Applications/Unity/Hub/Editor/2021.3.*/PlaybackEngines/AndroidPlayer/NDK; do
+      if ls "$candidate"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android30-clang >/dev/null 2>&1; then
+        ndk="$candidate"
+      fi
+    done
+  fi
+  [ -n "$ndk" ] || { report android "SKIP no NDK (set ANDROID_NDK_HOME)"; return; }
+  prebuilt=$(find "$ndk/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+  # NDK r21 (Unity 2021.3) has no libunwind.so, which Rust's std asks for; libgcc provides it.
+  mkdir -p "$out/ndkshim"
+  echo 'INPUT(-lgcc)' > "$out/ndkshim/libunwind.a"
+  CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$prebuilt/bin/aarch64-linux-android30-clang" \
+  RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -L $out/ndkshim" \
+    cargo build --release --target aarch64-linux-android >"$out/android-build.log" 2>&1 || { report android "FAIL build (see $out/android-build.log)"; failed=1; return; }
+  so=target/aarch64-linux-android/release/libunimetry_core.so
+  exports=$("$prebuilt/bin/llvm-nm" -D --defined-only "$so" | grep -c ' T unimetry_')
+  align=$("$prebuilt/bin/llvm-readelf" -lW "$so" | awk '/LOAD/ {print $NF}' | sort -u | tr '\n' ' ')
+  needed=$("$prebuilt/bin/llvm-readelf" -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')
+  report android "BUILD-ONLY aarch64 .so, $exports exported unimetry_ symbols, LOAD align $align, needs: $needed(no device or arm64 emulator image here)"
+}
+
+windows() {
+  ok=1
+  for target in x86_64-pc-windows-gnu x86_64-pc-windows-msvc; do
+    cargo rustc --release --lib --target "$target" --crate-type staticlib >/dev/null 2>&1 || ok=0
+  done
+  if [ "$ok" = 1 ]; then
+    report windows "BUILD-ONLY both Windows targets compile to static libraries (link and LoadLibrary run in CI: .github/workflows/native-core-platform.yml)"
+  else
+    report windows "FAIL compile"; failed=1
+  fi
+}
+
+steps="${*:-host ios-sim ios-device android windows}"
+for step in $steps; do
+  case "$step" in
+    host) host ;;
+    ios-sim) ios_sim ;;
+    ios-device) ios_device ;;
+    android) android ;;
+    windows) windows ;;
+    *) echo "unknown step: $step" >&2; failed=1 ;;
+  esac
+done
+exit "$failed"

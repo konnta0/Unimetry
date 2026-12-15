@@ -73,6 +73,11 @@ namespace Unimetry.NativeCore
                 return NativeCoreScenarios.Measure(counterId, spanId);
             }
 
+            if (mode == "managed")
+            {
+                return NativeCoreManagedScenarios.Measure();
+            }
+
             if (mode == "phase2")
             {
                 return NativeCorePhase2Scenarios.Measure();

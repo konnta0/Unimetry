@@ -6,7 +6,7 @@ publish = false
 description = "Phase 1 native-core proof of concept. Not wired into the Unimetry runtime."
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib", "rlib", "staticlib"]
 name = "unimetry_core"
 
 [build-dependencies]

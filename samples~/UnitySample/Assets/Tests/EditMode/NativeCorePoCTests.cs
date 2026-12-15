@@ -95,6 +95,21 @@ namespace Unimetry.Tests
         }
 
         [Test]
+        [Timeout(600000)]
+        public void NativeCore_ManagedFastPathBenchmark()
+        {
+            if (!NativeCoreProbe.LibraryExists)
+            {
+                Assert.Ignore("Native core dylib is absent. Run Native~/core/build.sh.");
+            }
+
+            var report = NativeCoreManagedScenarios.Measure();
+            TestContext.WriteLine(report);
+            Assert.That(report, Does.Contain("phase=managed_span_no_recorder"));
+            Assert.That(report, Does.Contain("latency name=managed_span_no_recorder_latency"));
+        }
+
+        [Test]
         [Timeout(1800000)]
         public void NativeCore_Phase2Benchmark()
         {
@@ -111,6 +126,7 @@ namespace Unimetry.Tests
             Assert.That(report, Does.Contain("phase=p2_log_utf16_ascii128_native"));
             Assert.That(report, Does.Contain("frame_series=frames_native2_explicit"));
             Assert.That(report, Does.Contain("async_context_mismatches_native=0"));
+            Assert.That(report, Does.Contain("latency name=p2_lat_span_t4 "));
             Assert.That(report, Does.Contain("verify_failures=0"), "A phase lost or repeated records.");
         }
     }

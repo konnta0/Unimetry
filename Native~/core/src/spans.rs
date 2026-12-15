@@ -27,6 +27,13 @@ pub const STATUS_UNSET: u32 = 0;
 pub const STATUS_OK: u32 = 1;
 pub const STATUS_ERROR: u32 = 2;
 
+/// Upper bounds on retries in the producer paths. A producer that cannot finish within its bound
+/// gives up and the loss is counted, so the time of one call never depends on other threads.
+const MAX_QUEUE_ATTEMPTS: usize = 16;
+const MAX_STATE_ATTEMPTS: usize = 64;
+/// Slots examined in one shard before the shard is treated as full.
+const MAX_CLAIM_PROBES: usize = 16;
+
 const PHASE_MASK: u64 = 3;
 const PHASE_FREE: u64 = 0;
 const PHASE_BUSY: u64 = 1;
@@ -265,7 +272,7 @@ impl Spans {
         }
         let (slot, generation) = self.resolve(epoch, handle).ok_or(ERR_ARGUMENT)?;
         let mut current = slot.state.load(Ordering::Acquire);
-        loop {
+        for _ in 0..MAX_STATE_ATTEMPTS {
             if (current >> GENERATION_SHIFT) as u32 != generation || current & PHASE_MASK != PHASE_BUSY {
                 return Err(ERR_ARGUMENT);
             }
@@ -278,6 +285,7 @@ impl Spans {
                 Err(observed) => current = observed,
             }
         }
+        Err(ERR_FULL)
     }
 
     /// Ends a span on any thread. `caller_shard` is the shard of the thread that ends it.
@@ -302,7 +310,8 @@ impl Spans {
 
         // Only one caller can move busy -> ending, so a repeated end is rejected here.
         let mut current = slot.state.load(Ordering::Acquire);
-        let status = loop {
+        let mut status = None;
+        for _ in 0..MAX_STATE_ATTEMPTS {
             if (current >> GENERATION_SHIFT) as u32 != generation || current & PHASE_MASK != PHASE_BUSY {
                 caller.invalid_end.fetch_add(1, Ordering::Relaxed);
                 return Err(ERR_ARGUMENT);
@@ -312,9 +321,18 @@ impl Spans {
                 .state
                 .compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire)
             {
-                Ok(_) => break ((current >> STATUS_SHIFT) & 3) as u32,
+                Ok(_) => {
+                    status = Some(((current >> STATUS_SHIFT) & 3) as u32);
+                    break;
+                }
                 Err(observed) => current = observed,
             }
+        }
+        // Only a burst of concurrent `set_status` calls on this very span can use up the
+        // attempts. The span stays live and the caller may end it again.
+        let status = match status {
+            Some(status) => status,
+            None => return Err(ERR_FULL),
         };
 
         let start = slot.start_unix_nanos.load(Ordering::Relaxed);
@@ -374,6 +392,32 @@ impl Spans {
             }
         }
         None
+    }
+
+    /// Takes up to `out.len()` finished spans under one acquisition of the consumer lock.
+    /// Shards are served in turn. Returns how many entries were written.
+    pub fn pop_many(&self, out: &mut [FinishedSpan]) -> usize {
+        let mut next = lock(&self.consumer);
+        let mut written = 0;
+        while written < out.len() {
+            let mut progress = false;
+            for _ in 0..self.shards.len() {
+                if written == out.len() {
+                    break;
+                }
+                let index = *next & self.shard_mask;
+                *next = (*next + 1) & self.shard_mask;
+                if let Some(span) = self.shards[index].0.queue.pop() {
+                    out[written] = span;
+                    written += 1;
+                    progress = true;
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+        written
     }
 
     pub fn stats(&self) -> SpanStats {
@@ -438,7 +482,7 @@ impl Shard {
     #[inline]
     fn claim(&self) -> Option<(usize, u32)> {
         let start = self.cursor.load(Ordering::Relaxed) as usize;
-        for offset in 0..self.slots.len() {
+        for offset in 0..self.slots.len().min(MAX_CLAIM_PROBES) {
             let index = (start + offset) & self.slot_mask;
             let slot = &self.slots[index];
             let current = slot.state.load(Ordering::Relaxed);
@@ -480,7 +524,7 @@ impl Queue {
     #[inline]
     fn push(&self, span: &FinishedSpan) -> bool {
         let mut position = self.tail.0.load(Ordering::Relaxed);
-        loop {
+        for _ in 0..MAX_QUEUE_ATTEMPTS {
             let cell = &self.cells[(position as usize) & self.mask];
             let sequence = cell.sequence.load(Ordering::Acquire);
             let difference = sequence as i64 - position as i64;
@@ -516,6 +560,8 @@ impl Queue {
                 position = self.tail.0.load(Ordering::Relaxed);
             }
         }
+        // Too many producers moved the tail at once: count it as a drop rather than keep trying.
+        false
     }
 
     /// Single consumer. The caller serialises calls.
@@ -793,5 +839,53 @@ mod tests {
         assert_eq!(stats.live, 0);
         assert_eq!(consumed.load(Ordering::Relaxed) + stats.dropped_queue, stats.ended);
         assert_eq!(stats.dropped_full, dropped_starts);
+    }
+
+    #[test]
+    fn pop_many_serves_every_shard_and_stops_at_the_buffer_size() {
+        let s = spans(4, 8, 8);
+        for shard in 0..4usize {
+            for n in 0..3u64 {
+                let handle = begin(&s, shard, (shard as u64) * 10 + n + 1).unwrap();
+                s.end(1, shard, handle, 0, || 500).unwrap();
+            }
+        }
+        let mut out = [FinishedSpan::default(); 5];
+        assert_eq!(s.pop_many(&mut out), 5);
+        let mut seen: Vec<u64> = out.iter().map(|span| span.span_id).collect();
+        let mut rest = [FinishedSpan::default(); 16];
+        let remaining = s.pop_many(&mut rest);
+        assert_eq!(remaining, 7);
+        seen.extend(rest[..remaining].iter().map(|span| span.span_id));
+        seen.sort_unstable();
+        let mut expected: Vec<u64> = (0..4u64).flat_map(|shard| (0..3).map(move |n| shard * 10 + n + 1)).collect();
+        expected.sort_unstable();
+        assert_eq!(seen, expected);
+        assert_eq!(s.pop_many(&mut rest), 0);
+        assert_eq!(s.pop_many(&mut []), 0);
+    }
+
+    #[test]
+    fn queue_overflow_and_slot_exhaustion_allocate_nothing() {
+        let s = spans(1, 2, 2);
+        // Warm the thread-local state that the first call may touch.
+        let warm = begin(&s, 0, 1).unwrap();
+        s.end(1, 0, warm, 0, || 500).unwrap();
+        s.pop().unwrap();
+
+        let before = thread_allocation_count();
+        // The queue holds 2. Everything after that is dropped.
+        for n in 0..50u64 {
+            let handle = begin(&s, 0, n + 2).unwrap();
+            s.end(1, 0, handle, 0, || 500).unwrap();
+        }
+        // Both slots busy: the next start fails at once.
+        let a = begin(&s, 0, 100).unwrap();
+        let b = begin(&s, 0, 101).unwrap();
+        assert_eq!(begin(&s, 0, 102), Err(ERR_FULL));
+        s.end(1, 0, a, 0, || 500).unwrap();
+        s.end(1, 0, b, 0, || 500).unwrap();
+        assert_eq!(thread_allocation_count(), before);
+        assert!(s.stats().dropped_queue > 0);
     }
 }

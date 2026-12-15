@@ -22,6 +22,7 @@ PHASE_KEYS = [
 FRAME_KEYS = [
     ("work_p50_us", "work p50 us"),
     ("work_p99_us", "work p99 us"),
+    ("work_p999_us", "work p99.9 us"),
     ("work_max_us", "work max us"),
     ("work_over_16667us", "work > 16.7 ms"),
     ("interval_max_us", "interval max us"),
@@ -47,6 +48,16 @@ EXTRA_PREFIXES = (
     "async_context_mismatches",
 )
 
+LATENCY_KEYS = [
+    ("p50_ns", "p50 ns"),
+    ("p99_ns", "p99 ns"),
+    ("p999_ns", "p99.9 ns"),
+    ("max_ns", "max ns"),
+    ("attempted", "attempted"),
+    ("recorded", "recorded"),
+    ("dropped", "dropped"),
+]
+
 
 def parse_rows(path):
     phases = {}
@@ -54,10 +65,14 @@ def parse_rows(path):
     header = {}
     verify = []
     extras = []
+    latency = {}
     for line in open(path, encoding="utf-8").read().splitlines():
         if line.startswith("verify "):
             fields = dict(item.split("=", 1) for item in line.split() if "=" in item)
             verify.append(fields)
+        elif line.startswith("latency "):
+            fields = dict(item.split("=", 1) for item in line.split() if "=" in item)
+            latency[fields["name"]] = fields
         elif line.startswith(EXTRA_PREFIXES):
             extras.append(line)
         elif line.startswith("phase="):
@@ -71,6 +86,7 @@ def parse_rows(path):
             header.setdefault(key, value)
     header["_verify"] = verify
     header["_extras"] = extras
+    header["_latency"] = latency
     return header, phases, frames
 
 
@@ -148,7 +164,28 @@ def summarize(label, paths):
             cells = [cell([run[2].get(name, {}).get(key) for run in runs]) for key, _ in FRAME_KEYS]
             print("| {} | {} |".format(name, " | ".join(cells)))
         print()
+    print_latency(runs)
     print_extras(runs)
+
+
+def print_latency(runs):
+    names = []
+    for run in runs:
+        for name in run[0]["_latency"]:
+            if name not in names:
+                names.append(name)
+    if not names:
+        return
+    print("Latency per operation (p50 / p99 / p99.9 / max are medians over the runs; a batch row times a few operations at once and divides). A lossy run dropped records, and its numbers do not count towards a target.")
+    print()
+    print("| row | " + " | ".join(title for _, title in LATENCY_KEYS) + " | lossy runs |")
+    print("| --- |" + " --- |" * (len(LATENCY_KEYS) + 1))
+    for name in names:
+        rows = [run[0]["_latency"].get(name, {}) for run in runs]
+        cells = [cell([row.get(key) for row in rows]) for key, _ in LATENCY_KEYS]
+        lossy = sum(1 for row in rows if row.get("lossy") == "1")
+        print("| {} | {} | {}/{} |".format(name, " | ".join(cells), lossy, len(runs)))
+    print()
 
 
 def main():

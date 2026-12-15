@@ -14,6 +14,8 @@ if [ "${3:-}" = "--development" ]; then
   kind="il2cpp-development"
   app="/tmp/unimetry-il2cpp-dev/UnitySample.app"
 fi
+# APP overrides the player to run (used to compare two builds of the same benchmark).
+app="${APP:-$app}"
 out="$results_root/$label"
 mkdir -p "$out"
 if [ ! -x "$app/Contents/MacOS/UnitySample" ]; then

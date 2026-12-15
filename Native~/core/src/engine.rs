@@ -133,6 +133,7 @@ pub struct Stats {
     pub memory_budget_bytes: u64,
     pub shards: u64,
     pub histogram_drops: u64,
+    pub metric_drops: u64,
 }
 
 pub struct Engine {
@@ -367,6 +368,11 @@ impl Engine {
         self.spans.pop()
     }
 
+    /// Takes up to `out.len()` finished spans in one call. Returns how many were written.
+    pub fn span_pop_many(&self, out: &mut [FinishedSpan]) -> usize {
+        self.spans.pop_many(out)
+    }
+
     pub fn spans(&self) -> &Spans {
         &self.spans
     }
@@ -424,6 +430,7 @@ impl Engine {
             memory_budget_bytes: self.config.memory_bytes() as u64,
             shards: self.config.shards as u64,
             histogram_drops: self.metrics.histogram_drops(),
+            metric_drops: self.metrics.metric_drops(),
         }
     }
 }

@@ -12,7 +12,12 @@ namespace Unimetry.NativeCore
 {
     internal static unsafe partial class NativeMethods
     {
+#if UNITY_IOS && !UNITY_EDITOR
+        const string __DllName = "__Internal";
+#else
         const string __DllName = "unimetry_core";
+#endif
+        
 
 
 
@@ -158,6 +163,14 @@ namespace Unimetry.NativeCore
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_span_pop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_span_pop(FinishedSpanRaw* @out);
+
+        /// <summary>
+        ///  Takes up to `capacity` finished spans into `out`, an array of `FinishedSpanRaw`. Returns how
+        ///  many were written (0 when none is queued). One call costs one FFI crossing and one lock
+        ///  acquisition for the whole batch.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_span_pop_many", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_span_pop_many(FinishedSpanRaw* @out, int capacity);
 
         /// <summary>
         ///  Sets a baggage entry. An empty value removes the key.
@@ -354,6 +367,7 @@ namespace Unimetry.NativeCore
         public ulong memory_budget_bytes;
         public ulong shards;
         public ulong histogram_drops;
+        public ulong metric_drops;
     }
 
 

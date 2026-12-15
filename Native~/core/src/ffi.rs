@@ -10,12 +10,14 @@
 use crate::engine::{Config, Engine};
 use crate::logs::LogRecord;
 use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
-use crate::spans::ParentContext;
+use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
+/// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
+const MAX_POP_BATCH: usize = 128;
 const MAX_NAME_BYTES: usize = 4096;
 
 /// Passed to `unimetry_init_with_config`. A zero field selects the default.
@@ -139,6 +141,7 @@ pub struct StatsRaw {
     pub memory_budget_bytes: u64,
     pub shards: u64,
     pub histogram_drops: u64,
+    pub metric_drops: u64,
 }
 
 // ---- lifecycle ---------------------------------------------------------------------------
@@ -220,6 +223,7 @@ pub unsafe extern "C" fn unimetry_stats(out: *mut StatsRaw) -> i32 {
                 memory_budget_bytes: stats.memory_budget_bytes,
                 shards: stats.shards,
                 histogram_drops: stats.histogram_drops,
+                metric_drops: stats.metric_drops,
             },
         )
     }))
@@ -491,6 +495,42 @@ pub unsafe extern "C" fn unimetry_span_pop(out: *mut FinishedSpanRaw) -> i32 {
             )?;
             Ok(1)
         }
+    }))
+}
+
+/// Takes up to `capacity` finished spans into `out`, an array of `FinishedSpanRaw`. Returns how
+/// many were written (0 when none is queued). One call costs one FFI crossing and one lock
+/// acquisition for the whole batch.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_span_pop_many(out: *mut FinishedSpanRaw, capacity: i32) -> i32 {
+    count_result(run(|engine| {
+        if capacity < 0 || capacity as usize > MAX_POP_BATCH {
+            return Err(ERR_ARGUMENT);
+        }
+        if capacity == 0 {
+            return Ok(0);
+        }
+        if out.is_null() || !out.is_aligned() {
+            return Err(ERR_ARGUMENT);
+        }
+        let mut batch = [FinishedSpan::default(); MAX_POP_BATCH];
+        let written = engine.span_pop_many(&mut batch[..capacity as usize]);
+        let target = std::slice::from_raw_parts_mut(out, written);
+        for (slot, span) in target.iter_mut().zip(batch.iter()) {
+            *slot = FinishedSpanRaw {
+                trace_high: span.trace_high,
+                trace_low: span.trace_low,
+                span_id: span.span_id,
+                parent_span_id: span.parent_span_id,
+                start_unix_nanos: span.start_unix_nanos,
+                end_unix_nanos: span.end_unix_nanos,
+                name_id: span.name_id,
+                baggage_id: span.baggage_id,
+                status: span.status,
+                flags: span.flags,
+            };
+        }
+        Ok(written as i32)
     }))
 }
 
@@ -876,6 +916,38 @@ mod tests {
             assert_eq!(finished.span_id, started.span_id);
             assert_eq!(unimetry_span_pop(&mut finished), 0);
             assert_eq!(unimetry_span_start(99, std::ptr::null(), &mut started), ERR_ARGUMENT);
+        });
+    }
+
+    #[test]
+    fn span_pop_many_round_trips_and_validates_its_arguments() {
+        with_core(|| unsafe {
+            let mut name = 0u32;
+            assert_eq!(unimetry_span_register(b"batch".as_ptr(), 5, &mut name), 0);
+            let mut ids = Vec::new();
+            for _ in 0..5 {
+                let mut started = std::mem::zeroed::<SpanStartRaw>();
+                assert_eq!(unimetry_span_start(name, std::ptr::null(), &mut started), 0);
+                assert_eq!(unimetry_span_end(started.handle), 0);
+                ids.push(started.span_id);
+            }
+            let mut out = [std::mem::zeroed::<FinishedSpanRaw>(); 8];
+            assert_eq!(unimetry_span_pop_many(out.as_mut_ptr(), 3), 3);
+            let first: Vec<u64> = out[..3].iter().map(|span| span.span_id).collect();
+            assert_eq!(unimetry_span_pop_many(out.as_mut_ptr(), 8), 2);
+            let mut all = first;
+            all.extend(out[..2].iter().map(|span| span.span_id));
+            all.sort_unstable();
+            ids.sort_unstable();
+            assert_eq!(all, ids);
+            assert_eq!(unimetry_span_pop_many(out.as_mut_ptr(), 8), 0);
+            assert_eq!(unimetry_span_pop_many(std::ptr::null_mut(), 8), ERR_ARGUMENT);
+            assert_eq!(unimetry_span_pop_many(std::ptr::null_mut(), 0), 0);
+            assert_eq!(unimetry_span_pop_many(out.as_mut_ptr(), -1), ERR_ARGUMENT);
+            assert_eq!(unimetry_span_pop_many(out.as_mut_ptr(), 100_000), ERR_ARGUMENT);
+            let mut backing = [0u8; 4096];
+            let misaligned = backing.as_mut_ptr().add(1) as *mut FinishedSpanRaw;
+            assert_eq!(unimetry_span_pop_many(misaligned, 2), ERR_ARGUMENT);
         });
     }
 }

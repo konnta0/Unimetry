@@ -12,8 +12,8 @@ Phase 2 (this crate) is feature-equivalent with the managed runtime for metrics,
 - `src/spans.rs`: per-shard preallocated slots and bounded queues. A handle is epoch, shard, slot, and generation, so stale, double, invalid, and pre-restart handles are rejected and slot exhaustion returns an error instead of blocking.
 - `src/sampler.rs`, `src/baggage.rs`, `src/ids.rs`, `src/clock.rs`: sampling (AlwaysOn, AlwaysOff, ratio, ParentBased), baggage, ids, and time.
 - `src/logs.rs`: per-shard bounded log ring with UTF-16 and UTF-8 entry.
-- `src/engine.rs`: one engine per configuration; `src/ffi.rs`: the C ABI (version 2), with `catch_unwind` on every call and no stored C# pointers.
-- `compare/`: a separate crate that measures the OpenTelemetry Rust SDK against this hot path. `examples/contention.rs`: the false-sharing and shard-count study.
+- `src/engine.rs`: one engine per configuration; `src/ffi.rs`: the C ABI (version 3), with `catch_unwind` on every call and no stored C# pointers. Every loop on a recording path has a constant bound and ends in a counted drop, never a wait (table in `BENCHMARKS.md`). `unimetry_span_pop_many` reads up to 128 finished spans per call.
+- `compare/`: a separate crate that measures the OpenTelemetry Rust SDK against this hot path. `examples/contention.rs`: the false-sharing and shard-count study. `examples/strings.rs`: the log-string storage study (fixed slots, arena, hybrid, interning). `platform/`: `check.sh` builds the core for macOS, the iOS simulator and device, Android arm64, and Windows and runs the minimal C ABI round trip in `smoke.c` where the platform allows. `crate-type` includes `staticlib` for iOS, whose C# binding uses `__Internal`.
 
 The managed side is in `samples~/UnitySample/Assets/NativeCorePoC`: `NativeTelemetry` (typed API), `NativeTraceContext` (ambient and explicit span context, `traceparent`), and the adapters under `Player/`. `Tests/EditMode/NativeCoreEquivalenceTests.cs` compares results with the C# runtime. Phase 1 held a single table of 1024 span slots; that table is gone.
 

@@ -151,13 +151,15 @@ With the macOS 26 SDK, IL2CPP's bundled zlib fails to compile because `zutil.h` 
 
 Phase 2 builds the metrics, spans, tracing, sampling, baggage, and log paths that the managed runtime has, behind the same C# shapes, and fixes the multithread contention that Phase 1 showed. The shipping runtime is still not switched to the native core. The exporter, the persistent queue, and the network code are out of scope.
 
-Raw runs and per-run tables are in `results/phase2-il2cpp/` (Release and Development), `results/phase2-il2cpp-nodrain/`, `results/phase2-editor/`, and the Rust-only studies in `results/phase2/`. Every `*-summary.md` is the median of 5 runs with the spread.
+Raw runs and per-run tables are in two rounds. Round 1 (`results/phase2-il2cpp/`, `phase2-il2cpp-nodrain/`, `phase2-editor/`) was the first complete run. Round 2 (`results/phase2r2-il2cpp/` with Release and Development, `phase2r2-il2cpp-nodrain/`, `phase2r2-editor/`) re-ran everything after the bounded-producer, batch-pop, and latency/loss changes described under "Supplementary requirements". The tables below use round 2 unless they say otherwise; round 1 stays as recorded. The Phase 1 baseline in `results/poc-final/` is untouched. Rust-only studies are in `results/phase2/`. Every `*-summary.md` is the median of 5 runs with the spread.
 
 ## How the numbers were checked
 
-An optimization that drops records would look fast. Each Phase 2 run therefore verifies its own output: 141 checks per run. Per metric row: counter, up/down, gauge last value, histogram count, buckets, bucket total and sum, and the dynamic-attribute rows, each against the expected value after summing all shards. Per span group: started equals ended, no live slots left, popped plus dropped equals ended, no invalid ends. Counter totals during concurrent snapshots, and `async_context_mismatches_native=0`. All 20 runs (5 each of Editor, IL2CPP Release, IL2CPP Development, and the no-drain variant) report 0 failed checks. `NativeCore_Phase2Benchmark` asserts `verify_failures=0`.
+An optimization that drops records would look fast. Each Phase 2 run therefore verifies its own output: 141 checks per run in round 1, 209 in round 2 (the added ones check recorded plus dropped equals attempted on the latency rows, and that no metric was dropped). Per metric row: counter, up/down, gauge last value, histogram count, buckets, bucket total and sum, and the dynamic-attribute rows, each against the expected value after summing all shards. Per span group: started equals ended, no live slots left, popped plus dropped equals ended, no invalid ends. Counter totals during concurrent snapshots, and `async_context_mismatches_native=0`. All 20 runs of round 1 and all 20 runs of round 2 (5 each of Editor, IL2CPP Release, IL2CPP Development, and the no-drain variant) report 0 failed checks. `NativeCore_Phase2Benchmark` asserts `verify_failures=0`.
 
-Where a row can legitimately lose data it says so: spans dropped because a queue was full are counted (`dropped_queue`), and the checks require `popped + dropped = ended`. Histogram records dropped on cell contention are counted too (`histogram_drops`, 0 in every run).
+Where a row can legitimately lose data it says so: spans dropped because a queue was full are counted (`dropped_queue`), and the checks require `popped + dropped = ended`. Histogram records dropped on cell contention are counted too (`histogram_drops`), and so are counter updates that gave up (`metric_drops`). Both are 0 in every run of both rounds.
+
+A row that dropped spans is marked lossy and does not count towards a target. See "Supplementary requirements" item 9.
 
 ## What each target measures
 
@@ -168,12 +170,12 @@ Steady hot path means: after initialization and registration, with preregistered
 | Target | Result | Status |
 | --- | --- | --- |
 | Counter at most 50 ns | 6 ns (preregistered id); up/down 6, gauge 5, histogram 7 | met |
-| Span at most 500 ns | explicit-context API 101 to 143 ns (plain, nested 4, baggage 5 and 8); ambient (`AsyncLocal`) API about 1.0 µs | met for the explicit API, not met for the ambient API |
-| Unsampled span at most 50 ns | 25 ns (explicit); child of an unsampled parent 13 ns; ambient API 886 ns | met for the explicit API, not met for the ambient API |
-| 100 spans per frame p99 at most 100 µs | no concurrent consumer: p50 9 µs, p99 60 µs; with a consumer thread polling every 1 ms: p50 9 µs, p99 488 µs (294 µs in Development) | met without a consumer, not met with one |
+| Span at most 500 ns | explicit-context API 113 to 137 ns (plain, nested 4, baggage 5 and 8); p99 200 and 400 ns and p99.9 300 and 400 ns at 1 and 2 threads (the lossless latency rows; the 4 and 8 thread rows lost spans in some runs); ambient (`AsyncLocal`) API about 0.9 µs | met for the explicit API, not met for the ambient API |
+| Unsampled span at most 50 ns | 20 ns (explicit; p99 38 ns at 1 and 2 threads, 63 and 75 ns at 4 and 8 threads, which is above 50 ns at the tail); child of an unsampled parent 13 ns; ambient API 816 ns | met for the explicit API, not met for the ambient API |
+| 100 spans per frame p99 at most 100 µs | with the consumer thread polling every 1 ms and popping in batches of up to 128: p50 9 µs, p99 21 µs (19 µs in Development), no span dropped; round 1 with one pop per FFI call had p99 488 µs. p99.9 is 1.2 to 6 ms and the maximum 9 to 21 ms, the same order as with no consumer (3.2 ms, 8 ms) and as the C# row (27 ms), so those tails are host scheduling | met at p99; p99.9 and max are not met and not caused by the consumer |
 | Managed allocation 0 in steady hot path | 0 for preregistered metrics, explicit spans, unsampled explicit spans, logs; the ambient span API allocates 7 times and 512 B per span | met for those paths, not met for the ambient API |
 | Native allocation 0 in steady hot path | 0 allocations, 0 bytes on every row | met |
-| 4-thread total throughput at least 1 thread | counter 5 to 1 ns/op, histogram 7 to 1, span 120 to 33, unsampled 28 to 8; cross-thread end 119 to 203 ns/op | met, except cross-thread end |
+| 4-thread total throughput at least 1 thread | counter 5 to 1 ns/op, histogram 7 to 1, unsampled span 21 to 8, all lossless. Sampled span 110 to 31 ns/op as issued, but 41% of the spans were dropped at 4 threads (see below), so it is counted by delivered spans: 110 to 56 ns per delivered span. Cross-thread end 152 to 180 ns/op | met for counter, histogram, unsampled; met for sampled spans only by delivered count, and the producers outrun the consumer; not met for cross-thread end |
 
 For reference, the managed path on the same player: counter 73 ns, span about 5.8 to 6.7 µs, 21,000 to 22,500 allocations per 1,000 spans.
 
@@ -199,11 +201,15 @@ The dynamic-attribute path is slower than the C# path for 0 and 5 attributes. It
 | counter, different ids | 5 | 2 | 1 | 1 |
 | histogram, same id | 7 | 3 | 1 | 1 |
 | counter while another thread takes snapshots | 6 | 3 | 1 | 1 |
-| span start and end | 120 | 54 | 33 | 21 |
-| unsampled span | 28 | 15 | 8 | 8 |
-| cross-thread end (includes the harness handoff queue: 15, 114, 87, 83) | 119 | 174 | 203 | 167 |
+| span start and end, as issued | 110 | 60 | 31 | 20 |
+| same, dropped of started (median) | 0% | 2% | 41% | 72% |
+| same, per span delivered to the consumer | 110 | 60 | 56 | 69 |
+| unsampled span | 21 | 10 | 8 | 6 |
+| cross-thread end (includes the harness handoff queue: 14, 110, 73, 71) | 152 | 154 | 180 | 143 |
 
 Rows at 1 ns are at the timer's resolution. Phase 1 had the 4-thread counter at 43 ns/op and the span at 126 ns/op, both slower than one thread.
+
+The sampled span rows at 4 and 8 threads lose spans. Every thread runs back to back with no frame pacing, so the producers together make 50 to 130 million spans per second, which no consumer reads at that rate. The queue is bounded and the producer never waits, so the overflow is dropped and counted. The "per span delivered" row divides the time by what the consumer actually received; even by that count 2, 4, and 8 threads cost no more per span than one thread. With one pop per FFI call (`p2_threads*_span_singlepop_native`) the drop at 4 and 8 threads was 67% and 81%, so batch pop removed about a third of the loss and did not remove it. At the real rate, 100 spans per frame at 60 fps, no span was dropped (366,000 of 366,000 delivered).
 
 ### Logs, IL2CPP Release
 
@@ -275,10 +281,133 @@ What B costs: the dynamic attribute lookup is 3 times slower than the SDK's (369
 | --- | --- | --- |
 | Ambient span API at most 500 ns with 0 managed allocation | `AsyncLocal<T>.Value` set and restore creates a new `ExecutionContext` and value map each time: 7 allocations, 512 B per span | The explicit-context API (`StartSpan(nameId, in parent, out started)`) meets the targets today. Plan: a thread-static fast path for synchronous nesting, with `AsyncLocal` used only when a span crosses an `await` (captured through an explicit API), then measure again |
 | Unsampled ambient span at most 50 ns, 0 allocation | The same `AsyncLocal` cost; unsampled spans must still be visible to children for `ParentBased` | The same plan |
-| 100 spans per frame p99 at most 100 µs with a consumer thread | With no consumer p99 is 60 µs; with a thread that wakes every 1 ms and pops spans, p99 is 488 µs and the number of frames over 100 µs rises (Editor diagnosis: 51 of 1,800 frames against 21). Spans are not lost. The cause is not proven: it correlates with the consumer's activity, and the work per frame is only 9 µs, so the stalls look like host scheduling and cache-line movement between cores rather than code on the path | Add a batch pop (one FFI call per N spans) and a signal-based consumer wake so the consumer touches the queues less often; try lower thread QoS for the consumer; measure on a device with real exporter cadence before changing the design |
+| 100 spans per frame p99 at most 100 µs with a consumer thread | Round 1 (one pop per FFI call, polling every 1 ms) gave p99 488 µs. Round 2 pops up to 128 spans per call and gives p99 21 µs, 0 dropped. The consumer's FFI traffic was the likely cause, but the batch change was made together with the bounded-producer changes and the two were not separated | Met at p99. p99.9 (1.2 to 6 ms) and max (9 to 21 ms) match the no-consumer and C# rows, which points at host scheduling and was not tested further. Plan: signal-based consumer wake and lower thread QoS, measured on a device with a real exporter cadence |
 | 4-thread cross-thread end at least 1 thread | 87 ns of the 203 ns is the harness's own `ConcurrentQueue` handoff (15 ns at one thread); the native part is 116 ns against 104 ns at one thread | Treated as a harness limit. Replace the handoff with a preallocated ring in the benchmark to confirm |
-| Spans delivered under 2 or more fast producers and one slow consumer | The span queue is bounded and never blocks, so a consumer that pops one record per FFI call falls behind and drops are counted. Every thread runs back to back with no frame pacing here. Dropped of started, Release runs 1 to 5: 2 threads 4 to 13%, 4 threads 51 to 71%, 8 threads about 80% | Batch pop. Capacity is configurable (`SpanQueuePerShard`) and bounded by the memory cap |
+| Spans delivered under 2 or more fast producers and one consumer | The span queue is bounded and never blocks. One consumer cannot read 100 million spans per second. Dropped of started, Release, round 2, median (min to max): 2 threads 2% (0 to 8), 4 threads 41% (34 to 54), 8 threads 72% (67 to 78). Round 1 with one record per pop: 4% to 13%, 51% to 71%, about 80%. Batch pop helped (single pop in round 2: 3%, 67%, 81%) and did not fix it | The drop is the designed outcome of a bounded queue. Options for Phase 3: a consumer per shard group, a larger `SpanQueuePerShard`, a drain that does less per span. None of this is needed at 6,000 spans per second |
 | Histogram records never dropped | A cell is a try-lock with 128 spins and then a counted drop. No drop was seen in any run | Keep the counter and watch `histogram_drops` in the exporter phase |
+
+## Supplementary requirements
+
+Nine requirements were added to the Phase 2 plan after it was written. This section answers each one with what was built, what was measured, and what was not.
+
+### 1. Equivalence first, and room to grow
+
+Phase 2 ports what the C# runtime has, plus sampling. Span attributes, events, and links are not built. Where they would attach:
+
+- The finished-span record carries a 32-bit `flags` word of which 3 bits are used (sampled, remote parent, has parent). Attributes, events, and links can be side tables keyed by span id, the way baggage already is, so the hot record does not grow for spans that do not use them.
+- The queue cell is `[AtomicU64; 8]` (64 bytes) and is packed and unpacked in one place in `spans.rs`; widening it is a local change plus an ABI version bump, and costs queue memory in proportion.
+- The ABI is versioned (`ABI_VERSION = 3` now); new fields are appended to `StatsRaw` and the finished-span struct, never reordered.
+
+### 2. Fixed-length strings: measured, not assumed
+
+`examples/strings.rs` (run `cargo run --release --example strings`) compares fixed slots (128 to 1024 bytes), an arena, a hybrid of 48 inline bytes plus an arena, and interning. One writing thread, a 256 KiB budget per shard, median of 5. Full tables: `results/phase2/string-storage-apple-m2-pro.md`.
+
+| Design | repeated 25 B | templated 50 B | mixed (avg 160 B, max 2085 B) | Text lost on mixed |
+| --- | ---: | ---: | ---: | ---: |
+| fixed 512 | 3.8 ns | 7.7 ns | 10.3 ns | 24.8% |
+| fixed 1024 | 3.9 ns | 8.0 ns | 12.3 ns | 11.7% |
+| arena, limit 2048 | 4.2 ns | 7.9 ns | 13.4 ns | 0% |
+| hybrid 48 inline + arena | 4.1 ns | 9.8 ns | 18.8 ns | 0% |
+| intern | 13.4 ns | 34.8 ns | 77.0 ns | 0%, but 25% to 61% of lookups refused by the table limit |
+
+Records held in 256 KiB for the same inputs: fixed 512 holds 468, arena holds 1,260 to 3,591.
+
+Decision for Phase 2: keep the fixed stride (`log_max_message_bytes`, default 512). Time is the same as the arena for ordinary messages (within 1 ns) and the producer's reservation is one bounded step with no second allocation to fail. The cost is memory: the fixed slot wastes space on short messages and truncates long ones (counted in `logs_truncated`). Interning is rejected: it is 3 to 8 times slower and, with a bounded table, refuses new strings once the table fills. The arena is the better design if log volume or message length makes memory the problem; it needs a bounded multi-producer reservation of a variable length, which is Phase 3 work, to be done only if device measurements call for it. The study is single-threaded and per shard, so it shows storage cost and capacity, not contention.
+
+### 3. No extra allocation on overflow
+
+Every bounded structure drops and counts when full and allocates nothing. Tests with the counting allocator (`alloc.rs`): `queue_overflow_and_slot_exhaustion_allocate_nothing` (spans), `a_full_queue_allocates_nothing` (logs), `a_series_limit_hit_allocates_nothing` (metrics), `the_first_call_on_a_thread_allocates_nothing` (shard registration). The first call on a thread allocates 0 bytes here, so the upper bound for thread registration is 0; the Release rows report `rust_allocs=0` including the first call on each worker thread.
+
+### 4. Bounded producer time
+
+Lock-freedom is not the goal; a producer that finishes in a bounded number of steps is. Each loop on a recording path has a constant bound, and what happens at the bound is a counted drop or an error code, never a wait.
+
+| Path | Bound | When the bound is hit |
+| --- | --- | --- |
+| Span queue push (Vyukov cell claim) | `MAX_QUEUE_ATTEMPTS` = 16 | span dropped, `dropped_queue` |
+| Span slot claim | `MAX_CLAIM_PROBES` = 16 per shard | `ERR_FULL`, `dropped_full` |
+| Span end and set status (state CAS) | `MAX_STATE_ATTEMPTS` = 64 | `ERR_FULL`, the span stays live and can be ended again |
+| Log ring reserve | `MAX_RESERVE_ATTEMPTS` = 16 | record dropped and counted |
+| Counter and gauge add (CAS) | `SUM_ATTEMPTS` = 64 | `ERR_FULL`, `metric_drops` |
+| Histogram cell | `HISTOGRAM_SPINS` = 128 | `histogram_drops` |
+| New series and instrument kind on the recording path | `REGISTRY_SPINS` = 256 try-lock | `ERR_FULL`, `metric_drops` |
+| Series hash probe | table size (4 times `max_series`), and the table is never full | |
+| Id generation | no loop (a zero id maps to 1) | |
+| Registration APIs (`register_*`, `series_for`) | may take the registry lock and wait | not recording paths |
+
+None of the bounds was reached in the steady-state rows (`metric_drops=0`, `histogram_drops=0`, `dropped_full=0` in all runs of both rounds). The 16-attempt bounds on the queue and ring only matter under heavy contention on one shard; a producer that gives up there drops one record. Tests cover queue overflow, slot exhaustion, a full log ring, the series limit, and a registry lock held by another thread (`a_new_series_gives_up_instead_of_waiting_for_a_held_registry`). The CAS retry bounds are loops over a constant and are not forced by a test.
+
+### 5. Contention measures in the Phase 2 design
+
+Shards (default 8, 1 to 16) with a per-thread ordinal, 128-byte padding so shards do not share cache lines, per-shard span slots, queues, and log rings, and a try-lock histogram cell. The 4-thread counter went from 43 ns/op to 1 ns/op. Tuning the shard count, the histogram layout, and the consumer is Phase 3.
+
+### 6. SDK versus own hot path
+
+Done in Phase 2: see "Decision: OpenTelemetry Rust SDK on the hot path, or own hot path". The exporter is Phase 4.
+
+### 7. Native plugin load on each platform
+
+`platform/check.sh` builds the core for each target and makes one C ABI round trip from `platform/smoke.c` (init, counter, span, stats, shutdown, ABI version check). The last run is in `results/phase2/platform-validation.txt`.
+
+| Platform | What was verified | What was not |
+| --- | --- | --- |
+| macOS arm64 | `dlopen` and a full ABI round trip (PASS) | |
+| iOS simulator | static link into an executable, run in the simulator, ABI round trip (PASS). The generated C# binding uses `__Internal` on iOS | |
+| iOS device | the static library links into an arm64 iOS executable | no device run |
+| Android arm64 | `.so` builds with Unity 2021.3's NDK r21 (needed a `libunwind` shim) and `-Wl,-z,max-page-size=16384`; LOAD alignment is 0x4000 as Android 15 requires; 38 `unimetry_` exports | not loaded on a device or an arm64 emulator (this Mac has only x86 emulator images) |
+| Windows | both `msvc` and `gnu` targets compile to static libraries | not linked and not loaded here; `.github/workflows/native-core-platform.yml` (manual) builds the DLL and runs the smoke test with `LoadLibrary`. It has not been run |
+
+Distribution (where the library goes in the package, per-architecture `.meta`, Unity Plugin Inspector settings) and the full platform matrix are Phase 6.
+
+### 8. Sampling and the C# no-op fast path, separately from the native move
+
+Sampling is measured on the native core only; the C# runtime has no sampler, so there is no managed number to compare. Same player, IL2CPP Release, round 2:
+
+| Span | AlwaysOn (recorded) | AlwaysOff (unsampled) |
+| --- | --- | --- |
+| Explicit-context API | 113 ns | 20 ns (child of an unsampled parent: 13 ns) |
+| Ambient API | 901 ns | 816 ns |
+
+The unsampled path avoids the slot, the record, and the queue push; the ambient API is dominated by `AsyncLocal`, so sampling barely helps it.
+
+The C# change is `TraceContext.Complete` returning early when no span recorder is set. The other no-op paths (uninitialized public API, empty name) were already cheap (8 ns). Before is the file at `75452bb` (the Phase 1 commit), after is the current one; both built into separate IL2CPP players and run in the Editor, 5 runs each, results in `results/phase2-managed-fastpath-before/` and `-after/`. `managed_span_recorder_discard` is the unchanged control path.
+
+| Runtime | no recorder, before | no recorder, after | change | control (recorder discard), before / after |
+| --- | --- | --- | --- | --- |
+| IL2CPP Release, ns/op | 6,441 (±4%) | 5,657 (±30%) | -12% | 6,919 / 6,731 |
+| IL2CPP Development, ns/op | 6,486 (±5%) | 5,672 (±8%) | -13% | 6,883 / 6,998 |
+| Editor Mono, ns/op | 15,269 (±47%) | 12,809 (±9%) | -16% | 15,229 / 15,285 |
+| IL2CPP Release, gen0 collections | 711 | 612 | -14% | 719 / 720 |
+| IL2CPP Release, p50 | 4.6 µs | 3.9 µs | -15% | |
+
+The gain is real but small, 12 to 16%, and the Release median has a wide spread (±30%) in the after run. The cost without a recorder is still about 5.7 µs and 612 gen0 collections per 20,000 spans, so the managed no-op path is not near the native 20 ns unsampled path. The native allocation counts in the Editor (262,144) hit the profiler marker's buffer limit and are not comparable; the gen0 collection counts are the allocation signal here. This does not overwrite the Phase 1 baseline.
+
+### 9. Distribution, drops, and what counts
+
+The Phase 2 run reports p50, p99, p99.9, max, attempted, recorded, and dropped for the latency rows (`latency name=...`), and `work_p99_us`, `work_p999_us`, and `frame_slow` for the frame loop. A row with dropped records is lossy; the summary marks how many of the 5 runs were lossy and the number does not count towards a target. Where a target was only reached because data was dropped, it is listed as not met above. This changed two earlier statements:
+
+- The Phase 2 first-round claim that 4-thread span throughput was at least 1 thread was made on rows that dropped 51% to 71% of their spans. It now stands only by the delivered-span count, and is marked so in the target table.
+- The no-drain variant (`phase2r2-il2cpp-nodrain`) has no consumer, so every one of its latency rows is lossy by construction (the queue holds 16,384 to 131,072 and the rest is dropped). Its numbers show the cost of the producer when the queue is full: p50 100 ns, the same as with a consumer. They are for the frame-loop diagnosis only.
+
+Latency rows, IL2CPP Release, round 2 (median of 5, ns):
+
+| Row | p50 | p99 | p99.9 | max | attempted | dropped | lossy runs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| counter, 1 thread | 6 | 9 | 13 | 19 | 1,280,000 | 0 | 0/5 |
+| counter, 8 threads | 6 | 19 | 19 | 3,681 | 10,240,000 | 0 | 0/5 |
+| sampled span, 1 thread | 100 | 200 | 300 | 11,200 | 40,000 | 0 | 0/5 |
+| sampled span, 2 threads | 100 | 400 | 400 | 17,600 | 80,000 | 0 | 0/5 |
+| sampled span, 4 threads | 100 | 300 | 400 | 17,400 | 160,000 | 0 (0 to 1,327) | 2/5 |
+| sampled span, 8 threads | 100 | 400 | 600 | 169,000 | 320,000 | 28,032 | 4/5 |
+| unsampled span, 1 thread | 25 | 38 | 38 | 513 | 320,000 | 0 | 0/5 |
+| unsampled span, 8 threads | 25 | 75 | 125 | 22,900 | 2,560,000 | 0 | 0/5 |
+
+p50 and p99 come from batches (counter 32 per timer read, unsampled span 8, span 1), so they are per-operation averages inside a batch; the timer resolution is 100 ns for the span rows (their p50 reads exactly 100). The maxima are single host-scheduling stalls of microseconds to milliseconds and are not code paths; the C# span row has the same kind of maximum.
+
+### Phase 3 and Phase 6 scope
+
+- Phase 3: shard-count and histogram tuning, consumer design (signal wake, a consumer per shard group, QoS), the thread-static ambient span fast path, arena logs if memory demands it, a dynamic-attribute path faster than C#.
+- Phase 4: exporter. Phase 6: full platform support and distribution.
 
 ## Differences from the C# runtime
 

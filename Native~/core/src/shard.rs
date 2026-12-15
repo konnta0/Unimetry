@@ -56,4 +56,17 @@ mod tests {
         let other = std::thread::spawn(thread_ordinal).join().unwrap();
         assert_ne!(other, first);
     }
+
+    #[test]
+    fn the_first_call_on_a_thread_allocates_nothing() {
+        let allocations = std::thread::spawn(|| {
+            let before = crate::alloc::thread_allocation_count();
+            let _ = thread_ordinal();
+            let _ = shard_of_current_thread(7);
+            crate::alloc::thread_allocation_count() - before
+        })
+        .join()
+        .unwrap();
+        assert_eq!(allocations, 0);
+    }
 }

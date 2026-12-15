@@ -34,6 +34,10 @@ const MAX_KEY_BYTES: usize = 256;
 const MAX_VALUE_BYTES: usize = 4096;
 /// Tries before a histogram record is dropped. About a microsecond.
 const HISTOGRAM_SPINS: usize = 128;
+/// Compare-and-swap attempts on one counter cell before the record is dropped and counted.
+const SUM_ATTEMPTS: usize = 64;
+/// Attempts to take the registry lock for a series that is new to a recording call.
+const REGISTRY_SPINS: usize = 256;
 
 pub const FLAG_SERIES_LIMIT: u32 = 1;
 pub const FLAG_ATTRIBUTE_LIMIT: u32 = 2;
@@ -265,6 +269,7 @@ pub struct Metrics {
     sums: Box<[Padded<SumCell>]>,
     hists: Box<[Padded<HistCell>]>,
     histogram_drops: AtomicU64,
+    metric_drops: AtomicU64,
     registry: Mutex<Registry>,
     hasher_a: RandomState,
     hasher_b: RandomState,
@@ -305,6 +310,7 @@ impl Metrics {
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
             histogram_drops: AtomicU64::new(0),
+            metric_drops: AtomicU64::new(0),
             registry: Mutex::new(Registry {
                 instruments: Vec::new(),
                 by_name: HashMap::new(),
@@ -356,6 +362,7 @@ impl Metrics {
             cell.0.unlock();
         }
         self.histogram_drops.store(0, Ordering::Relaxed);
+        self.metric_drops.store(0, Ordering::Relaxed);
         registry.instruments.clear();
         registry.by_name.clear();
         registry.series.clear();
@@ -419,7 +426,7 @@ impl Metrics {
         if let Some(id) = self.lookup(hash_a, hash_b) {
             return Ok(id);
         }
-        self.insert_series(instrument, items, hash_a, hash_b)
+        self.insert_series(instrument, items, hash_a, hash_b, false)
     }
 
     /// Records into the series of an attribute set, creating the series when it is new.
@@ -449,7 +456,7 @@ impl Metrics {
                 return Ok(());
             }
             None => {
-                let kind = self.instrument_kind(instrument).ok_or(ERR_ARGUMENT)?;
+                let kind = self.instrument_kind(instrument)?;
                 if !value_accepted(kind, value) {
                     return Err(ERR_ARGUMENT);
                 }
@@ -457,18 +464,35 @@ impl Metrics {
                 if prepared.limit_hit {
                     self.note_limit(FLAG_ATTRIBUTE_LIMIT);
                 }
-                self.insert_series(instrument, items, hash_a, hash_b)?
+                self.insert_series(instrument, items, hash_a, hash_b, true)?
             }
         };
         self.record(series, value, shard)
     }
 
-    fn instrument_kind(&self, instrument: u32) -> Option<Kind> {
-        let registry = lock(&self.registry);
+    /// Kind of an instrument for a recording call. It waits for the registry a bounded time.
+    fn instrument_kind(&self, instrument: u32) -> Result<Kind, i32> {
+        let registry = self.lock_registry_bounded().ok_or(ERR_FULL)?;
         registry
             .instruments
             .get((instrument as usize).wrapping_sub(1))
             .map(|info| info.kind)
+            .ok_or(ERR_ARGUMENT)
+    }
+
+    /// Takes the registry lock without waiting longer than `REGISTRY_SPINS` attempts. Recording
+    /// calls use this so a thread that holds the lock and is descheduled cannot stall a producer.
+    /// A failure is counted as a dropped record.
+    fn lock_registry_bounded(&self) -> Option<MutexGuard<'_, Registry>> {
+        for _ in 0..REGISTRY_SPINS {
+            match self.registry.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => std::hint::spin_loop(),
+            }
+        }
+        self.metric_drops.fetch_add(1, Ordering::Relaxed);
+        None
     }
 
     /// Registers an instrument and its attribute-free series in one step.
@@ -483,8 +507,13 @@ impl Metrics {
         items: &[Attr<'_>],
         hash_a: u64,
         hash_b: u64,
+        bounded: bool,
     ) -> Result<u32, i32> {
-        let mut registry = lock(&self.registry);
+        let mut registry = if bounded {
+            self.lock_registry_bounded().ok_or(ERR_FULL)?
+        } else {
+            lock(&self.registry)
+        };
         if let Some(id) = self.lookup(hash_a, hash_b) {
             return Ok(id);
         }
@@ -667,7 +696,7 @@ impl Metrics {
     fn add_sum(&self, index: usize, delta: f64, shard: usize) -> Result<(), i32> {
         let cell = &self.sums[index * self.shards + shard].0;
         let mut current = cell.value.load(Ordering::Relaxed);
-        loop {
+        for _ in 0..SUM_ATTEMPTS {
             let next = f64::from_bits(current) + delta;
             if !next.is_finite() {
                 return Err(ERR_ARGUMENT);
@@ -678,12 +707,16 @@ impl Metrics {
                 Ordering::Relaxed,
                 Ordering::Relaxed,
             ) {
-                Ok(_) => break,
+                Ok(_) => {
+                    cell.count.fetch_add(1, Ordering::Relaxed);
+                    return Ok(());
+                }
                 Err(observed) => current = observed,
             }
         }
-        cell.count.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        // Threads that share this shard's cell kept winning. Drop the value and count it.
+        self.metric_drops.fetch_add(1, Ordering::Relaxed);
+        Err(ERR_FULL)
     }
 
     #[inline]
@@ -716,6 +749,11 @@ impl Metrics {
     /// Histogram records dropped because every cell of the series was busy.
     pub fn histogram_drops(&self) -> u64 {
         self.histogram_drops.load(Ordering::Relaxed)
+    }
+
+    /// Counter, up/down, and dynamic-series records dropped because a bounded retry ran out.
+    pub fn metric_drops(&self) -> u64 {
+        self.metric_drops.load(Ordering::Relaxed)
     }
 
     // ---- reading -------------------------------------------------------------------------
@@ -1316,5 +1354,48 @@ mod tests {
         assert_eq!(sum, 2.0 * total as f64);
         assert_eq!(hist_count + m.histogram_drops(), total);
         assert_eq!(hist_bucket_total, hist_count);
+    }
+
+    #[test]
+    fn a_new_series_gives_up_instead_of_waiting_for_a_held_registry() {
+        let m = Arc::new(metrics(2));
+        let instrument = m.register_instrument("c", "", Kind::Counter).unwrap();
+        let known = [Attr { key: "k", value: AttrValue::Str("known") }];
+        m.record_with(instrument, 1.0, &known, 0).unwrap();
+        let guard = lock(&m.registry);
+        let worker = {
+            let m = m.clone();
+            std::thread::spawn(move || {
+                let fresh = [Attr { key: "k", value: AttrValue::Str("fresh") }];
+                let started = std::time::Instant::now();
+                let fresh_result = m.record_with(instrument, 1.0, &fresh, 0);
+                let known_result = m.record_with(instrument, 1.0, &[Attr { key: "k", value: AttrValue::Str("known") }], 0);
+                (fresh_result, known_result, started.elapsed())
+            })
+        };
+        let (fresh_result, known_result, elapsed) = worker.join().unwrap();
+        drop(guard);
+        assert_eq!(fresh_result, Err(ERR_FULL));
+        assert_eq!(known_result, Ok(()));
+        assert!(elapsed < std::time::Duration::from_millis(500), "{elapsed:?}");
+        assert_eq!(m.metric_drops(), 1);
+        // Once the lock is free the same attribute set is created normally.
+        let fresh = [Attr { key: "k", value: AttrValue::Str("fresh") }];
+        m.record_with(instrument, 1.0, &fresh, 0).unwrap();
+    }
+
+    #[test]
+    fn a_series_limit_hit_allocates_nothing() {
+        let m = Metrics::new(MetricsConfig { max_series: 2, ..config(2) }, 1);
+        let instrument = m.register_instrument("c", "", Kind::Counter).unwrap();
+        for value in ["a", "b"] {
+            m.record_with(instrument, 1.0, &[Attr { key: "k", value: AttrValue::Str(value) }], 0).unwrap();
+        }
+        let before = crate::alloc::thread_allocation_count();
+        for _ in 0..100 {
+            let extra = [Attr { key: "k", value: AttrValue::Str("c") }];
+            assert_eq!(m.record_with(instrument, 1.0, &extra, 0), Err(ERR_FULL));
+        }
+        assert_eq!(crate::alloc::thread_allocation_count(), before);
     }
 }

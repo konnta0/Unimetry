@@ -310,6 +310,9 @@ namespace Unimetry.NativeCore
 
         /// <summary>Histogram records dropped because their cell stayed busy.</summary>
         public ulong HistogramDrops;
+
+        /// <summary>Counter, up/down, and new-series records dropped because a bounded retry ran out.</summary>
+        public ulong MetricDrops;
     }
 
     /// <summary>Sizes for <see cref="NativeTelemetry.Init(in NativeConfig)"/>. Zero selects the default.</summary>
@@ -430,6 +433,7 @@ namespace Unimetry.NativeCore
             stats.MemoryBudgetBytes = raw.memory_budget_bytes;
             stats.Shards = raw.shards;
             stats.HistogramDrops = raw.histogram_drops;
+            stats.MetricDrops = raw.metric_drops;
             return 0;
         }
 
@@ -686,6 +690,48 @@ namespace Unimetry.NativeCore
             span.BaggageId = raw.baggage_id;
             span.Status = raw.status;
             return 1;
+        }
+
+        /// <summary>The most spans <see cref="PopSpans"/> reads in one call.</summary>
+        public const int MaxPopBatch = 128;
+
+        /// <summary>Takes up to <paramref name="count"/> finished spans in one native call.</summary>
+        /// <param name="buffer">Receives the spans from index 0.</param>
+        /// <param name="count">How many to read, at most <see cref="MaxPopBatch"/> and the buffer length.</param>
+        /// <returns>The number of spans written, or a negative status.</returns>
+        public static int PopSpans(NativeFinishedSpan[] buffer, int count)
+        {
+            if (buffer == null || count < 0 || count > buffer.Length || count > MaxPopBatch)
+            {
+                return NativeCoreProbe.ErrArgument;
+            }
+
+            if (count == 0)
+            {
+                return 0;
+            }
+
+            var raw = stackalloc FinishedSpanRaw[MaxPopBatch];
+            var written = NativeMethods.unimetry_span_pop_many(raw, count);
+            for (var index = 0; index < written; index++)
+            {
+                ref var span = ref buffer[index];
+                var item = raw[index];
+                span.Context.TraceHigh = item.trace_high;
+                span.Context.TraceLow = item.trace_low;
+                span.Context.SpanId = item.span_id;
+                span.Context.Sampled = (item.flags & 1) != 0;
+                span.HasParent = (item.flags & 4) != 0;
+                span.RemoteParent = (item.flags & 2) != 0;
+                span.ParentSpanId = item.parent_span_id;
+                span.StartUnixNano = (long)item.start_unix_nanos;
+                span.EndUnixNano = (long)item.end_unix_nanos;
+                span.NameId = item.name_id;
+                span.BaggageId = item.baggage_id;
+                span.Status = item.status;
+            }
+
+            return written;
         }
 
         // ---- baggage ---------------------------------------------------------------------

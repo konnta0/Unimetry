@@ -1,0 +1,26 @@
+name: Native core platform check
+
+# Manual only. Loads the native core on Windows and makes one C ABI round trip.
+# iOS (simulator) and the Android and iOS device builds are checked locally by
+# Native~/core/platform/check.sh. Full platform support is a later phase.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the DLL
+        working-directory: Native~/core
+        run: cargo build --release
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Load it and call the ABI
+        working-directory: Native~/core
+        shell: cmd
+        run: |
+          cl /nologo /O2 /DEXPECT_ABI=3 platform\smoke.c /Fe:smoke.exe
+          smoke.exe target\release\unimetry_core.dll

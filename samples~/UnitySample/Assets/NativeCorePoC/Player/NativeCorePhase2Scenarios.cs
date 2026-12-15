@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -80,6 +81,7 @@ namespace Unimetry.NativeCore
                 MeasureSpans(report);
                 MeasureAsync(report);
                 MeasureThreads(report);
+                MeasureLatency(report);
                 MeasureFrames(report);
 
                 Require(NativeTelemetry.Shutdown());
@@ -365,6 +367,145 @@ namespace Unimetry.NativeCore
             });
         }
 
+        // ---- latency distribution ---------------------------------------------------------
+
+        private const int LatencySamples = 40000;
+
+        private enum LatencyKind
+        {
+            Counter,
+            Span,
+            SpanUnsampled,
+        }
+
+        /// <summary>
+        /// Reads each operation (or a small batch of them, for operations too short to time one by one)
+        /// with the clock and reports p50, p99, p99.9 and the maximum per operation, together with how
+        /// many operations were recorded and how many were dropped. A row with drops is marked lossy, and a
+        /// lossy row does not count towards a target.
+        /// </summary>
+        private static void MeasureLatency(StringBuilder report)
+        {
+            var series = Series(Instrument("p2.lat.counter", NativeMetricKind.Counter));
+            Require(NativeTelemetry.RegisterSpanName("p2.lat.span", out var spanName));
+            foreach (var threads in ThreadCounts)
+            {
+                LatencyRow(report, "p2_lat_counter", threads, 32, LatencyKind.Counter, series, spanName);
+                LatencyRow(report, "p2_lat_span", threads, 1, LatencyKind.Span, series, spanName);
+                LatencyRow(report, "p2_lat_span_unsampled", threads, 8, LatencyKind.SpanUnsampled, series, spanName);
+            }
+        }
+
+        private static void LatencyRow(StringBuilder report, string name, int threads, int batch, LatencyKind kind, uint series, uint spanName)
+        {
+            var samples = new long[threads][];
+            for (var index = 0; index < threads; index++)
+            {
+                samples[index] = new long[LatencySamples];
+            }
+
+            var attempted = (long)threads * LatencySamples * batch;
+            var rowName = name + "_t" + threads.ToString(CultureInfo.InvariantCulture);
+            long recorded;
+            long dropped;
+            var before = ReadStats();
+            if (kind == LatencyKind.Counter)
+            {
+                DiscardCollect();
+                var ok = RunThreads(threads, LatencySamples, thread => TimeBatches(samples[thread], batch, kind, series, spanName));
+                var after = ReadStats();
+                recorded = ok;
+                dropped = attempted - ok;
+                VerifyPoints(report, rowName, ok, false);
+                AppendVerify(report, rowName + "_no_metric_drops", 0, (long)(after.MetricDrops - before.MetricDrops));
+            }
+            else
+            {
+                if (kind == LatencyKind.SpanUnsampled)
+                {
+                    Require(NativeTelemetry.SetSampler(NativeSamplerKind.AlwaysOff));
+                }
+
+                long ok = 0;
+                var outcome = SpanGroup(report, rowName, false, () =>
+                {
+                    ok = RunThreads(threads, LatencySamples, thread => TimeBatches(samples[thread], batch, kind, series, spanName));
+                });
+                if (kind == LatencyKind.SpanUnsampled)
+                {
+                    Require(NativeTelemetry.SetSampler(NativeSamplerKind.AlwaysOn));
+                    recorded = outcome.Unsampled;
+                    dropped = attempted - outcome.Unsampled;
+                }
+                else
+                {
+                    recorded = outcome.Popped;
+                    dropped = outcome.DroppedQueue + outcome.DroppedFull + (attempted - ok);
+                }
+            }
+
+            AppendVerify(report, rowName + "_recorded_plus_dropped_equals_attempted", attempted, recorded + dropped);
+            var perOperation = new double[threads * LatencySamples];
+            var position = 0;
+            var scale = 1e9 / Stopwatch.Frequency / batch;
+            foreach (var thread in samples)
+            {
+                foreach (var ticks in thread)
+                {
+                    perOperation[position++] = ticks * scale;
+                }
+            }
+
+            Array.Sort(perOperation);
+            report.Append("latency name=").Append(rowName);
+            report.Append(" threads=").Append(threads.ToString(CultureInfo.InvariantCulture));
+            report.Append(" batch=").Append(batch.ToString(CultureInfo.InvariantCulture));
+            report.Append(" samples=").Append(perOperation.Length.ToString(CultureInfo.InvariantCulture));
+            AppendNs(report, "p50_ns", perOperation, 0.50);
+            AppendNs(report, "p99_ns", perOperation, 0.99);
+            AppendNs(report, "p999_ns", perOperation, 0.999);
+            report.Append(" max_ns=").Append(perOperation[perOperation.Length - 1].ToString("F0", CultureInfo.InvariantCulture));
+            report.Append(" attempted=").Append(attempted.ToString(CultureInfo.InvariantCulture));
+            report.Append(" recorded=").Append(recorded.ToString(CultureInfo.InvariantCulture));
+            report.Append(" dropped=").Append(dropped.ToString(CultureInfo.InvariantCulture));
+            report.Append(" lossy=").Append(dropped > 0 ? '1' : '0').Append('\n');
+        }
+
+        private static void AppendNs(StringBuilder report, string key, double[] sorted, double fraction)
+        {
+            var index = (int)Math.Ceiling(fraction * sorted.Length) - 1;
+            index = Math.Max(0, Math.Min(sorted.Length - 1, index));
+            report.Append(' ').Append(key).Append('=').Append(sorted[index].ToString("F0", CultureInfo.InvariantCulture));
+        }
+
+        private static long TimeBatches(long[] samples, int batch, LatencyKind kind, uint series, uint spanName)
+        {
+            var ok = 0L;
+            for (var sample = 0; sample < samples.Length; sample++)
+            {
+                var begin = Stopwatch.GetTimestamp();
+                for (var step = 0; step < batch; step++)
+                {
+                    if (kind == LatencyKind.Counter)
+                    {
+                        if (NativeTelemetry.Record(series, 1d) == 0)
+                        {
+                            ok++;
+                        }
+                    }
+                    else if (NativeTelemetry.StartSpan(spanName, out var started) == 0
+                        && NativeTelemetry.EndSpan(started.Handle) == 0)
+                    {
+                        ok++;
+                    }
+                }
+
+                samples[sample] = Stopwatch.GetTimestamp() - begin;
+            }
+
+            return ok;
+        }
+
         // ---- threads ---------------------------------------------------------------------
 
         private static void MeasureThreads(StringBuilder report)
@@ -481,6 +622,30 @@ namespace Unimetry.NativeCore
                     }, count * ThreadSpanOps, false);
                 });
                 AppendShardStarted(report, suffix + "_span_native");
+
+                // The same work with a consumer that pops one span per native call, to show what
+                // batching the pop changes.
+                SpanGroup(report, suffix + "_span_singlepop_native", false, () =>
+                {
+                    NativeCoreBench.AppendPhase(report, suffix + "_span_singlepop_native", 1, 1, () =>
+                    {
+                        RunThreads(count, ThreadSpanOps, thread =>
+                        {
+                            var ok = 0L;
+                            for (var step = 0; step < ThreadSpanOps; step++)
+                            {
+                                if (NativeTelemetry.StartSpan(spanName, out var started) == 0
+                                    && NativeTelemetry.EndSpan(started.Handle) == 0)
+                                {
+                                    ok++;
+                                }
+                            }
+
+                            return ok;
+                        });
+                        return 0;
+                    }, count * ThreadSpanOps, false);
+                }, false);
 
                 SpanGroup(report, suffix + "_span_unsampled_native", false, () =>
                 {
@@ -866,10 +1031,10 @@ namespace Unimetry.NativeCore
             report.Append(" ok=").Append(ok ? '1' : '0').Append('\n');
         }
 
-        private static void SpanGroup(StringBuilder report, string group, bool relaxed, Action body)
+        private static SpanOutcome SpanGroup(StringBuilder report, string group, bool relaxed, Action body, bool batch = true)
         {
             var before = ReadStats();
-            var drain = new SpanDrain(relaxed);
+            var drain = new SpanDrain(relaxed, batch);
             try
             {
                 body();
@@ -896,6 +1061,23 @@ namespace Unimetry.NativeCore
             NativeCoreBench.AppendLong(report, "dropped_queue", droppedQueue);
             NativeCoreBench.AppendLong(report, "dropped_full", droppedFull);
             report.Append('\n');
+            return new SpanOutcome
+            {
+                Started = started,
+                Unsampled = (long)(after.SpansUnsampled - before.SpansUnsampled),
+                Popped = drain.Popped,
+                DroppedQueue = droppedQueue,
+                DroppedFull = droppedFull,
+            };
+        }
+
+        private struct SpanOutcome
+        {
+            internal long Started;
+            internal long Unsampled;
+            internal long Popped;
+            internal long DroppedQueue;
+            internal long DroppedFull;
         }
 
         private static ulong[] lastShardStarted = new ulong[16];
@@ -1003,12 +1185,14 @@ namespace Unimetry.NativeCore
         {
             private readonly Thread thread;
             private readonly bool relaxed;
+            private readonly NativeFinishedSpan[] buffer;
             private volatile bool stop;
             private long popped;
 
-            internal SpanDrain(bool relaxed)
+            internal SpanDrain(bool relaxed, bool batch)
             {
                 this.relaxed = relaxed;
+                buffer = batch ? new NativeFinishedSpan[NativeTelemetry.MaxPopBatch] : null;
                 if (Environment.GetEnvironmentVariable("UNIMETRY_BENCH_NO_DRAIN") == "1")
                 {
                     return;
@@ -1027,19 +1211,32 @@ namespace Unimetry.NativeCore
             {
                 stop = true;
                 thread?.Join();
-                while (NativeTelemetry.PopSpan(out _) == 1)
+                long rest;
+                while ((rest = PopSome()) > 0)
                 {
-                    popped++;
+                    popped += rest;
                 }
+            }
+
+            private long PopSome()
+            {
+                if (buffer != null)
+                {
+                    var written = NativeTelemetry.PopSpans(buffer, buffer.Length);
+                    return written > 0 ? written : 0;
+                }
+
+                return NativeTelemetry.PopSpan(out _) == 1 ? 1 : 0;
             }
 
             private void Run()
             {
                 while (!stop)
                 {
-                    if (NativeTelemetry.PopSpan(out _) == 1)
+                    var got = PopSome();
+                    if (got > 0)
                     {
-                        popped++;
+                        popped += got;
                     }
                     else if (relaxed)
                     {

@@ -1,0 +1,6 @@
+runtime=IL2CPP
+scenarios=managed_span_fast_path
+phase=managed_span_recorder_discard ns=6724 iterations=20000 gc_alloc_count=262144 gc_alloc_bytes=42480000 gc_alloc_marker_ns=6085692 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=716 gc1=716 gc2=716 gc_pause_ns=32244835 gc_collect_samples=716 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=129253376 rss_after=129417216 rss_peak=129417216 mono_used_delta=12288
+latency name=managed_span_recorder_discard_latency threads=1 batch=1 samples=20000 p50_ns=4700 p99_ns=45400 p999_ns=56300 max_ns=65800 attempted=20000 recorded=20000 dropped=0 lossy=0 sink=640000
+phase=managed_span_no_recorder ns=6090 iterations=20000 gc_alloc_count=262144 gc_alloc_bytes=42480000 gc_alloc_marker_ns=4631238 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=711 gc1=711 gc2=711 gc_pause_ns=21535728 gc_collect_samples=711 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=138330112 rss_after=138166272 rss_peak=138330112 mono_used_delta=-184320
+latency name=managed_span_no_recorder_latency threads=1 batch=1 samples=20000 p50_ns=4700 p99_ns=44300 p999_ns=54900 max_ns=62700 attempted=20000 recorded=20000 dropped=0 lossy=0 sink=640000

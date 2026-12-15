@@ -52,25 +52,20 @@ pub fn next_u64() -> u64 {
 /// A non-zero 64-bit span id.
 #[inline]
 pub fn new_span_id() -> u64 {
-    loop {
-        let value = next_u64();
-        if value != 0 {
-            return value;
-        }
-    }
+    // Zero is invalid; the one input that would give it is mapped to 1.
+    next_u64().max(1)
 }
 
 /// A trace id as `(high, low)` halves, never all zero. The id is the big-endian
 /// concatenation of the two halves, which is how W3C `traceparent` writes it.
 #[inline]
 pub fn new_trace_id() -> (u64, u64) {
-    loop {
-        let high = next_u64();
-        let low = next_u64();
-        if high | low != 0 {
-            return (high, low);
-        }
+    let high = next_u64();
+    let low = next_u64();
+    if high | low == 0 {
+        return (0, 1);
     }
+    (high, low)
 }
 
 #[cfg(test)]

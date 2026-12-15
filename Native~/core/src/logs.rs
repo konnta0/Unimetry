@@ -12,6 +12,8 @@ use std::sync::{Mutex, MutexGuard};
 use crate::shard::Padded;
 use crate::{ERR_ARGUMENT, ERR_FULL};
 
+/// Retries of the queue claim before a record is dropped. See `spans.rs`.
+const MAX_RESERVE_ATTEMPTS: usize = 16;
 const HEADER_WORDS: usize = 6;
 pub const MAX_MESSAGE_BYTES_LIMIT: usize = 4096;
 
@@ -281,7 +283,7 @@ impl LogShard {
     #[inline]
     fn reserve(&self) -> Option<(usize, u64)> {
         let mut position = self.tail.0.load(Ordering::Relaxed);
-        loop {
+        for _ in 0..MAX_RESERVE_ATTEMPTS {
             let base = ((position as usize) & self.mask) * self.stride;
             let sequence = self.cells[base].load(Ordering::Acquire);
             let difference = sequence as i64 - position as i64;
@@ -301,6 +303,7 @@ impl LogShard {
                 position = self.tail.0.load(Ordering::Relaxed);
             }
         }
+        None
     }
 
     #[inline]
@@ -486,5 +489,18 @@ mod tests {
         assert!(validate_severity(24).is_ok());
         assert_eq!(validate_severity(0), Err(ERR_ARGUMENT));
         assert_eq!(validate_severity(25), Err(ERR_ARGUMENT));
+    }
+
+    #[test]
+    fn a_full_queue_allocates_nothing() {
+        let l = logs(1, 2, 16);
+        l.emit_utf8(0, &record(9), "warm").unwrap();
+        let before = crate::alloc::thread_allocation_count();
+        for _ in 0..100 {
+            let _ = l.emit_utf8(0, &record(9), "dropped");
+            let _ = l.emit_utf16(0, &record(9), &[0x61, 0x62]);
+        }
+        assert_eq!(crate::alloc::thread_allocation_count(), before);
+        assert!(l.stats().dropped >= 100);
     }
 }
