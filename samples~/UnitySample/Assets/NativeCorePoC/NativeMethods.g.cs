@@ -242,6 +242,19 @@ namespace Unimetry.NativeCore
         internal static extern int unimetry_export_start_null();
 
         /// <summary>
+        ///  Starts the null exporter with optional settings. `config` may be null for defaults.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_export_start_null_with_config", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_start_null_with_config(ExportConfigRaw* config);
+
+        /// <summary>
+        ///  Starts the exporter with a host send callback (HTTP from C#). `config` may be null.
+        ///  `send` is a function pointer cast to `usize` so the C# binding stays an `UIntPtr` on Unity 2021.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_export_start_callback", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_start_callback(ExportConfigRaw* config, nuint send);
+
+        /// <summary>
         ///  Stops the background exporter and joins its thread.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_export_stop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -388,6 +401,35 @@ namespace Unimetry.NativeCore
         public ulong metric_drops;
     }
 
+    /// <summary>
+    ///  Optional exporter settings. A null pointer selects library defaults (metrics+logs on).
+    ///  Zero lengths keep default endpoint strings. When `struct_size` is set, `flags` are authoritative:
+    ///  bit 0 metrics, bit 1 logs, bit 2 durable disk when `disk_path` is set (zero flags =&gt; traces only).
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct ExportConfigRaw
+    {
+        public uint struct_size;
+        public uint flags;
+        public uint batch_max;
+        public uint poll_ms;
+        public uint max_retries;
+        public uint base_backoff_ms;
+        public uint metrics_interval_ms;
+        public uint reserved;
+        public ulong disk_max_bytes;
+        public byte* traces_endpoint;
+        public int traces_endpoint_len;
+        public byte* metrics_endpoint;
+        public int metrics_endpoint_len;
+        public byte* logs_endpoint;
+        public int logs_endpoint_len;
+        public byte* service_name;
+        public int service_name_len;
+        public byte* disk_path;
+        public int disk_path_len;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct ExportStatsRaw
     {
@@ -398,6 +440,8 @@ namespace Unimetry.NativeCore
         public ulong disk_enqueued;
         public ulong disk_dropped;
         public ulong wakeups;
+        public ulong exported_metric_points;
+        public ulong exported_logs;
     }
 
 

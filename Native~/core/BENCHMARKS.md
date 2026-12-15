@@ -124,7 +124,7 @@ Memory during the long runs, checked in all 30 series: Rust live bytes stayed at
 | Hot path native allocation 0 | 0, met | not applicable |
 | 4-thread throughput at least 1-thread | not met (shared counter 8.6x slower per op, span 3.4x) | not met |
 
-The PoC does not store span attributes, events, status, or a name table beyond the registered id, and it has no exporter. The numbers above are for the record path only.
+The PoC does not store span attributes or events beyond status and the registered name id. An optional exporter exists (Phase 4/5); the Phase 1/2 numbers above are for the record path with the exporter off.
 
 ## Rerunning
 
@@ -428,17 +428,63 @@ Phase 2 already shipped sharding, bounded producers, and batch pop. Phase 3 fini
 
 Editor Mono also reports 0 `GC.Alloc` on the Sync rows. All 10 IL2CPP runs (Release + Development) report 209 checks, 0 failed.
 
-# Phase 4: export pipeline (in progress)
+# Phase 4: export pipeline
 
-First slice (not yet wired into the shipping runtime):
+Not wired into the shipping runtime. Recording paths never wait on the exporter.
 
 - Background worker woken by span queueing (condvar) with a poll fallback
-- OTLP/HTTP JSON encoding for finished spans (`export/otlp_json.rs`)
-- Bounded durable file queue with drop-oldest overflow (`export/disk.rs`)
+- OTLP/HTTP JSON encoding for traces, metrics, and logs (`export/otlp_json.rs`)
+- Bounded durable file queue with drop-oldest overflow (`export/disk.rs`); signal-prefixed batches for replay
 - Retry with exponential backoff and jitter
-- Null sink + FFI (`unimetry_export_start_null` / `stop` / `stats`, ABI 4) for measuring recording with the worker on
+- Null sink and host callback sink (`unimetry_export_start_null` / `start_null_with_config` / `start_callback` / `stop` / `stats`, ABI 5)
+- C# `NativeExportHttp` posts JSON with `HttpClient` on the export worker thread (not the Unity main thread)
+- Durable path and endpoints configured through `ExportConfigRaw` / `NativeExportConfig`
 
-Still to do: HTTP transport (UnityWebRequest callback), metrics/logs export, persistent-queue parity with the C# `PendingExport` store, and Phase 5 exporter-on regression rows.
+# Phase 5: exporter-on regression
+
+`BENCH_MODE=phase5` (also included in `all`) runs `NativeCorePhase5Scenarios`:
+
+- Span latency with the null exporter draining the finished-span queue
+- Callback sink smoke (counting host send, no socket)
+- Durable queue enqueue when the host send fails
+- Short 60 FPS frame loop with the null exporter on
+
+Results in `results/phase5-il2cpp/` (first pass, 5 s frames) and `results/phase5-off-on-30s/` (P0 same-binary OFF→ON, 30 s, median of 5, IL2CPP Release). Verify failures: 0.
+
+### P0 same-binary frame compare (30 s, 60 FPS, 100 spans/frame, 1800 frames)
+
+Both arms record `spans_live` and (ON) cumulative export counters every frame. OFF uses a batch-pop drain; ON uses the null exporter. `GC.Alloc` ProfilerRecorder is unavailable in this Release player (`alloc_probe available=0`); gen0 delta stayed 0.
+
+| Arm | work p50 | p95 | p99 | p99.9 | max | >16.7 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OFF (drain) | 23 µs | 28 µs | **30 µs** | 39 µs | 70 µs | 0 |
+| ON (null export) | 23 µs | 40 µs | **50 µs** | 94 µs | 105 µs | 0 |
+
+Per-run ON p99 stayed 36–58 µs. The earlier 5 s run with ON p99 **590 µs** did **not** reproduce as a stable exporter-on effect: the noisiest 30 s run was **OFF** (p99 186 µs, max 2.7 ms, 32 frames >100 µs). ON max spikes (up to 1.1 ms in one run) did not lift p99. Queue depth (`spans_live`) stayed 0; slow ON frames still showed advancing export counters, not a stalled worker.
+
+Conclusion: do not optimize for the 590 µs p99 until it reproduces under this protocol. ON adds a small steady tail (~+20 µs at p99 vs OFF) and remains under the 100 µs/frame target.
+
+Span latency with exporter on (same player runs): p50 / p99 about **100–200 / 300 ns** (timer resolution still limits unsampled p50). Callback and durable enqueue smoke checks still pass. Shipping stays on the managed path until Phase 6.
+
+### Development GC.Alloc (diagnostic)
+
+IL2CPP Development, `results/phase5-dev-alloc/` (see `QUALITY.md`). Positive control proves the probe works. Steady record-path managed GC.Alloc is **0** with exporter off and on; native alloc appears only on the export worker when encoding. Development frame timings are diagnostic only — Release numbers above remain the pass/fail source.
+
+# Phase 6: production migration (in progress)
+
+Single-thread performance optimization is **closed**; preserve the Release baselines above.
+
+Started (not defaulted):
+
+- ACK-based durable disk queue (`peek` + `ack_front`) for at-least-once toward the sink API except capacity drop (`QUALITY.md`, `export/disk.rs`)
+- Opt-in `TelemetryBackend` on options/settings; init probes native and **falls back to managed**; record/export pipelines stay managed
+- Domain reload / quit shuts down native (`NativeCoreDomainReload`)
+- Distribution rules in `DISTRIBUTION.md` (do not ship `unimetry_core` in the package by default yet)
+- BUILD-ONLY platforms are not treated as runtime-verified
+
+Blocked for defaulting Native: full pipeline migration, broader device runtime coverage, remaining quality gates in `QUALITY.md`.
+
+ActivitySource/Meter comparison remains an independent task. 4-thread target is kept without further optimization for now.
 
 ## Comparison with System.Diagnostics.ActivitySource
 
@@ -528,4 +574,4 @@ BENCH_MODE=phase2 Native~/core/bench/run-player.sh 5 my-label --development
 cd Native~/core/compare && cargo run --release
 ```
 
-`BENCH_MODE` (players only) takes `phase2`, `scenarios`, `memory`, `managed`, `activity`, or `all`; the Editor script takes a `TESTS` filter. `UNIMETRY_BENCH_NO_DRAIN=1` runs the span groups without a consumer thread (used for the frame-loop diagnosis). The ActivitySource comparison needs `bench/activity-bench.sh stage` before the IL2CPP build and `unstage` after; see that script for the sequence. The macOS 26 SDK note above applies to the IL2CPP builds.
+`BENCH_MODE` (players only) takes `phase2`, `phase5`, `scenarios`, `memory`, `managed`, `activity`, or `all`; the Editor script takes a `TESTS` filter. `UNIMETRY_BENCH_NO_DRAIN=1` runs the span groups without a consumer thread (used for the frame-loop diagnosis). The ActivitySource comparison needs `bench/activity-bench.sh stage` before the IL2CPP build and `unstage` after; see that script for the sequence. The macOS 26 SDK note above applies to the IL2CPP builds.

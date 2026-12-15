@@ -10,6 +10,12 @@ namespace Unimetry
     [CreateAssetMenu(fileName = "UnimetrySettings", menuName = "Unimetry/Settings")]
     public sealed class UnimetrySettings : ScriptableObject
     {
+        /// <summary>
+        /// Telemetry backend. Leave as <see cref="TelemetryBackend.Managed"/> for shipping builds.
+        /// Native is opt-in and falls back to managed when the native library is missing.
+        /// </summary>
+        public TelemetryBackend Backend = TelemetryBackend.Managed;
+
         /// <summary>OTLP/HTTP base endpoint.</summary>
         public string Endpoint = string.Empty;
 
@@ -55,6 +61,7 @@ namespace Unimetry
         {
             return new UnimetryOptions
             {
+                Backend = Backend,
                 Endpoint = Endpoint ?? string.Empty,
                 ServiceName = string.IsNullOrWhiteSpace(ServiceName) ? "unity-app" : ServiceName,
                 ServiceVersion = ServiceVersion ?? string.Empty,

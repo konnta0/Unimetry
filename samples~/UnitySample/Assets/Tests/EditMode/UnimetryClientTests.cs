@@ -57,8 +57,29 @@ namespace Unimetry.Tests
             });
 
             Assert.IsTrue(UnimetryClient.IsInitialized);
+            Assert.AreEqual(TelemetryBackend.Managed, UnimetryClient.ActiveBackend);
             Assert.DoesNotThrow(() =>
                 UnimetryClient.Report(new InvalidOperationException("client test exception")));
+        }
+
+        [Test]
+        public void Initialize_NativeBackend_FallsBackOrAttachesWithoutFailingPipelines()
+        {
+            // Package builds do not ship unimetry_core; sample players may. Either outcome must
+            // leave the managed record/export pipelines running and ActiveBackend = Managed.
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("\\[Unimetry\\] Native backend"));
+            UnimetryClient.Initialize(new UnimetryOptions
+            {
+                Backend = TelemetryBackend.Native,
+                Endpoint = "http://127.0.0.1:9",
+                ServiceName = "unimetry-native-fallback-test",
+                DeploymentEnvironment = "test",
+                FlushInterval = TimeSpan.FromHours(1),
+            });
+
+            Assert.IsTrue(UnimetryClient.IsInitialized);
+            Assert.AreEqual(TelemetryBackend.Managed, UnimetryClient.ActiveBackend);
+            Assert.IsFalse(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
         }
 
         [Test]

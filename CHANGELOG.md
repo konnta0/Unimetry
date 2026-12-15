@@ -6,10 +6,13 @@ Notable changes to Unimetry are documented in this file.
 
 ### Added
 
+- Phase 6 (in progress): opt-in `TelemetryBackend` (default managed) with native library probe and managed fallback; domain-reload native shutdown; ACK-based native durable export queue; `QUALITY.md` / `DISTRIBUTION.md` migration gates. Native is not the default shipping backend.
 - Added an editor-only native-core proof of concept under `Native~/core`. It is not called by the shipping runtime. `Native~/core/build.sh` builds the macOS dylib used by `NativeCorePoCTests`. The sample benchmark reports Unity Profiler GC allocation, GC counts and pause, native allocation counts, and process resident memory separately.
 - Extended the editor-only native core (`Native~/core`) to feature parity with the managed runtime for metrics, spans, tracing, sampling, baggage, and logs, with sharded lock-free hot paths. It is still not called by the shipping runtime. `Native~/core/BENCHMARKS.md` records the results, the OpenTelemetry Rust SDK comparison, and the targets that are not met yet.
 - The editor-only native core now bounds every recording-path loop (a constant retry count, then a counted drop), reads finished spans in batches (`unimetry_span_pop_many`, ABI 3), and reports p99, p99.9, max, recorded, and dropped counts. Added a string-storage study, a platform check script (macOS, iOS, Android, Windows), a manual Windows workflow, and a before/after measurement of the managed no-recorder span path.
-- Phase 4 (in progress): background export worker with OTLP JSON encoding, durable queue, retry/backoff, and a null sink for recording-path measurement (ABI 4).
+- Phase 4: native export worker with OTLP JSON for traces/metrics/logs, durable disk queue, retry/backoff, null and host-callback sinks, and C# `HttpClient` transport (ABI 5). Not used by the shipping runtime.
+- Phase 5: exporter-on regression scenarios (`BENCH_MODE=phase5`) covering null sink latency, callback smoke, durable enqueue, OFF/ON frames, alloc protocol, and queue overflow.
+- Quality verification notes in `Native~/core/QUALITY.md` (Development GC.Alloc, durable queue semantics, platform matrix).
 - Phase 3: ambient Sync spans use a thread-static stack and frame pool (0 managed allocation, ~301 ns on IL2CPP Release). `AmbientFlow.Async` remains for await.
 - Added an optional ActivitySource comparison (`samples~/UnitySample/ActivityBench~/`, `Native~/core/bench/activity-bench.sh`) measured against the native core and the managed Unimetry span path. DiagnosticSource is staged only for that build and is not part of the default sample.
 

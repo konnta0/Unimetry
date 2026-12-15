@@ -1,8 +1,23 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Unimetry.NativeCore
 {
+    /// <summary>Cdecl send callback for <see cref="NativeTelemetry.StartCallbackExport"/>.</summary>
+    /// <param name="signal">0 traces, 1 metrics, 2 logs.</param>
+    /// <param name="endpoint">UTF-8 endpoint bytes.</param>
+    /// <param name="endpointLen">Endpoint length.</param>
+    /// <param name="body">UTF-8 OTLP JSON body.</param>
+    /// <param name="bodyLen">Body length.</param>
+    /// <returns>0 on success, negative on failure.</returns>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public unsafe delegate int NativeExportSend(
+        uint signal,
+        byte* endpoint,
+        int endpointLen,
+        byte* body,
+        int bodyLen);
     /// <summary>Kind of a native metric instrument.</summary>
     public enum NativeMetricKind : uint
     {
@@ -266,6 +281,63 @@ namespace Unimetry.NativeCore
         public int BodyBytes;
     }
 
+    /// <summary>Flags for <see cref="NativeExportConfig"/>.</summary>
+    [Flags]
+    public enum NativeExportFlags : uint
+    {
+        /// <summary>Traces only (no metrics, no logs, no disk).</summary>
+        None = 0,
+
+        /// <summary>Export metric snapshots on the metrics interval.</summary>
+        Metrics = 1,
+
+        /// <summary>Export log records.</summary>
+        Logs = 2,
+
+        /// <summary>Enable the durable disk queue when <see cref="NativeExportConfig.DiskPath"/> is set.</summary>
+        Disk = 4,
+    }
+
+    /// <summary>Optional settings for the Phase 4 background exporter.</summary>
+    public struct NativeExportConfig
+    {
+        /// <summary>Signal flags. Zero means traces only when a config struct is passed.</summary>
+        public NativeExportFlags Flags;
+
+        /// <summary>Max spans per traces batch (1..128). Zero keeps the default.</summary>
+        public uint BatchMax;
+
+        /// <summary>Worker poll interval in milliseconds. Zero keeps the default.</summary>
+        public uint PollMs;
+
+        /// <summary>Retries after the first failed send. Zero keeps the default.</summary>
+        public uint MaxRetries;
+
+        /// <summary>Base backoff in milliseconds. Zero keeps the default.</summary>
+        public uint BaseBackoffMs;
+
+        /// <summary>Metrics collect interval in milliseconds. Zero keeps the default.</summary>
+        public uint MetricsIntervalMs;
+
+        /// <summary>Durable queue byte budget. Zero keeps the default.</summary>
+        public ulong DiskMaxBytes;
+
+        /// <summary>OTLP/HTTP traces URL. Null or empty keeps the default.</summary>
+        public string TracesEndpoint;
+
+        /// <summary>OTLP/HTTP metrics URL. Null or empty keeps the default.</summary>
+        public string MetricsEndpoint;
+
+        /// <summary>OTLP/HTTP logs URL. Null or empty keeps the default.</summary>
+        public string LogsEndpoint;
+
+        /// <summary>Resource service.name. Null or empty keeps the default.</summary>
+        public string ServiceName;
+
+        /// <summary>Durable queue directory. Null or empty disables disk unless a prior default applies.</summary>
+        public string DiskPath;
+    }
+
     /// <summary>Counters from the Phase 4 background exporter.</summary>
     public struct NativeExportStats
     {
@@ -289,6 +361,12 @@ namespace Unimetry.NativeCore
 
         /// <summary>Worker wakeups.</summary>
         public ulong Wakeups;
+
+        /// <summary>Metric points included in successful batches.</summary>
+        public ulong ExportedMetricPoints;
+
+        /// <summary>Log records included in successful batches.</summary>
+        public ulong ExportedLogs;
     }
 
     /// <summary>Counters kept by the native core.</summary>
@@ -768,6 +846,32 @@ namespace Unimetry.NativeCore
             return NativeMethods.unimetry_export_start_null();
         }
 
+        /// <summary>Starts the null exporter with optional settings.</summary>
+        /// <param name="config">Exporter settings.</param>
+        /// <returns>0 on success.</returns>
+        public static int StartNullExport(in NativeExportConfig config)
+        {
+            return StartExportWithConfig(in config, UIntPtr.Zero);
+        }
+
+        /// <summary>
+        /// Starts the exporter with a host send callback. The delegate must stay reachable for the
+        /// life of the exporter (the caller should keep a static or GCHandle reference).
+        /// </summary>
+        /// <param name="config">Exporter settings.</param>
+        /// <param name="send">Cdecl send function; return 0 on success.</param>
+        /// <returns>0 on success.</returns>
+        public static int StartCallbackExport(in NativeExportConfig config, NativeExportSend send)
+        {
+            if (send == null)
+            {
+                return NativeCoreProbe.ErrArgument;
+            }
+
+            var pointer = System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(send);
+            return StartExportWithConfig(in config, (UIntPtr)pointer.ToInt64());
+        }
+
         /// <summary>Stops the Phase 4 exporter.</summary>
         /// <returns>0 on success.</returns>
         public static int StopExport()
@@ -791,8 +895,63 @@ namespace Unimetry.NativeCore
                 DiskEnqueued = raw.disk_enqueued,
                 DiskDropped = raw.disk_dropped,
                 Wakeups = raw.wakeups,
+                ExportedMetricPoints = raw.exported_metric_points,
+                ExportedLogs = raw.exported_logs,
             };
             return code;
+        }
+
+        private static int StartExportWithConfig(in NativeExportConfig config, UIntPtr send)
+        {
+            var traces = EncodeUtf8OrNull(config.TracesEndpoint);
+            var metrics = EncodeUtf8OrNull(config.MetricsEndpoint);
+            var logs = EncodeUtf8OrNull(config.LogsEndpoint);
+            var service = EncodeUtf8OrNull(config.ServiceName);
+            var disk = EncodeUtf8OrNull(config.DiskPath);
+            fixed (byte* tracesPointer = traces)
+            fixed (byte* metricsPointer = metrics)
+            fixed (byte* logsPointer = logs)
+            fixed (byte* servicePointer = service)
+            fixed (byte* diskPointer = disk)
+            {
+                var raw = new ExportConfigRaw
+                {
+                    struct_size = (uint)sizeof(ExportConfigRaw),
+                    flags = (uint)config.Flags,
+                    batch_max = config.BatchMax,
+                    poll_ms = config.PollMs,
+                    max_retries = config.MaxRetries,
+                    base_backoff_ms = config.BaseBackoffMs,
+                    metrics_interval_ms = config.MetricsIntervalMs,
+                    disk_max_bytes = config.DiskMaxBytes,
+                    traces_endpoint = tracesPointer,
+                    traces_endpoint_len = traces == null ? 0 : traces.Length,
+                    metrics_endpoint = metricsPointer,
+                    metrics_endpoint_len = metrics == null ? 0 : metrics.Length,
+                    logs_endpoint = logsPointer,
+                    logs_endpoint_len = logs == null ? 0 : logs.Length,
+                    service_name = servicePointer,
+                    service_name_len = service == null ? 0 : service.Length,
+                    disk_path = diskPointer,
+                    disk_path_len = disk == null ? 0 : disk.Length,
+                };
+                if (send == UIntPtr.Zero)
+                {
+                    return NativeMethods.unimetry_export_start_null_with_config(&raw);
+                }
+
+                return NativeMethods.unimetry_export_start_callback(&raw, (nuint)(ulong)send);
+            }
+        }
+
+        private static byte[] EncodeUtf8OrNull(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return null;
+            }
+
+            return Encoding.UTF8.GetBytes(value);
         }
 
         // ---- baggage ---------------------------------------------------------------------

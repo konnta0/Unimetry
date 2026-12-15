@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the built IL2CPP player N times and saves the raw text per run.
 #   run-player.sh <runs> <label> [--development]
-# BENCH_MODE=phase2|scenarios|memory|all picks what the player runs (default all).
+# BENCH_MODE=phase2|phase5|scenarios|memory|all picks what the player runs (default all).
 # Output: Native~/core/results/<label>/<kind>-run-<k>.txt and <kind>-summary.md
 # kind is il2cpp-release or il2cpp-development.
 set -eu

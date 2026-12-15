@@ -1,0 +1,25 @@
+runtime=IL2CPP
+unity=2021.3.12f1
+scenarios=export_null,export_callback,export_disk,export_frames_off_on
+abi=5
+frame_seconds=30
+spans_per_frame=100
+latency name=p5_lat_span_export_on threads=1 batch=1 samples=2000 p50_ns=100 p99_ns=200 ok=2000 sampled=1
+latency name=p5_lat_span_unsampled_export_on threads=1 batch=1 samples=2000 p50_ns=0 p99_ns=100 ok=2000 sampled=0
+verify name=p5_null_exported_spans_gt0 expected=1 actual=1 ok=1
+verify name=p5_null_export_failures_eq0 expected=0 actual=0 ok=1
+export_stats exported_batches=17 exported_spans=2000 wakeups=9
+verify name=p5_callback_ok_gt0 expected=1 actual=1 ok=1
+verify name=p5_callback_exported_spans_gt0 expected=1 actual=1 ok=1
+callback_ok=3 callback_bytes=52303 exported_spans=256
+verify name=p5_disk_enqueued_gt0 expected=1 actual=1 ok=1
+disk_enqueued=1 disk_dropped=0 export_failures=0
+alloc_probe name=p5_frames_native_span_export_off iterations=2000 gc_alloc_count=-1 gc_alloc_bytes=-1 available=0
+frame_series=p5_frames_native_span_export_off frames=1800 exporter=0 work_p50_us=22 work_p95_us=27 work_p99_us=29 work_p999_us=34 work_max_us=88 work_over_16667us=0 live_p50=0 live_p99=0 live_max=0 gc0=0 rss_delta=-36732928 rust_live_delta=0 mono_used_delta=0 sink=183000
+frame_slow name=p5_frames_native_span_export_off over_100us=0 first=
+alloc_probe name=p5_frames_native_span_export_on iterations=2000 gc_alloc_count=-1 gc_alloc_bytes=-1 available=0
+frame_series=p5_frames_native_span_export_on frames=1800 exporter=1 work_p50_us=21 work_p95_us=31 work_p99_us=36 work_p999_us=46 work_max_us=47 work_over_16667us=0 live_p50=0 live_p99=0 live_max=0 gc0=0 rss_delta=-7929856 rust_live_delta=-24832 mono_used_delta=0 sink=183000
+export_delta name=p5_frames_native_span_export_on batches=3646 spans=196379 wakeups=5453 failures=0
+frame_slow name=p5_frames_native_span_export_on over_100us=0 first=
+verify name=p5_frames_exported_spans_gt0 expected=1 actual=1 ok=1
+verify_failures=0

@@ -8,19 +8,33 @@ use std::time::{Duration, Instant};
 
 use crate::engine::Engine;
 use crate::export::disk::DiskQueue;
-use crate::export::otlp_json::encode_traces_json;
+use crate::export::otlp_json::{
+    encode_logs_json, encode_metrics_json, encode_traces_json, MetricExportPoint,
+};
+use crate::logs::LogRecord;
+use crate::metrics::Kind;
 use crate::spans::FinishedSpan;
 use crate::{ERR_ARGUMENT, ERR_STATE};
 
 const MAX_BATCH: usize = 128;
 const DEFAULT_POLL_MS: u64 = 50;
+const LOG_BODY_CAP: usize = 2048;
+
+/// Signal for which OTLP path a batch belongs to.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportSignal {
+    Traces = 0,
+    Metrics = 1,
+    Logs = 2,
+}
 
 /// Where encoded batches go.
 pub trait ExportSink: Send {
-    fn send(&mut self, endpoint: &str, body: &[u8]) -> Result<(), i32>;
+    fn send(&mut self, signal: ExportSignal, endpoint: &str, body: &[u8]) -> Result<(), i32>;
 }
 
-/// Counts successful and failed sends. Used by tests and the recording-with-exporter bench.
+/// Counts successful and failed sends.
 pub struct CountingSink {
     pub ok: u64,
     pub fail: u64,
@@ -40,7 +54,7 @@ impl CountingSink {
 }
 
 impl ExportSink for CountingSink {
-    fn send(&mut self, _endpoint: &str, body: &[u8]) -> Result<(), i32> {
+    fn send(&mut self, _signal: ExportSignal, _endpoint: &str, body: &[u8]) -> Result<(), i32> {
         if self.fail_next > 0 {
             self.fail_next -= 1;
             self.fail += 1;
@@ -52,18 +66,64 @@ impl ExportSink for CountingSink {
     }
 }
 
-/// Drops every batch. Recording-path overhead of a running worker without I/O.
+/// Drops every batch.
 pub struct NullSink;
 
 impl ExportSink for NullSink {
-    fn send(&mut self, _endpoint: &str, _body: &[u8]) -> Result<(), i32> {
+    fn send(&mut self, _signal: ExportSignal, _endpoint: &str, _body: &[u8]) -> Result<(), i32> {
         Ok(())
+    }
+}
+
+/// C ABI send callback: returns 0 on success, negative on failure.
+pub type SendFn = unsafe extern "C" fn(
+    signal: u32,
+    endpoint: *const u8,
+    endpoint_len: i32,
+    body: *const u8,
+    body_len: i32,
+) -> i32;
+
+/// Calls a host-provided send function (Unity HttpClient / UnityWebRequest bridge).
+pub struct CallbackSink {
+    send: SendFn,
+}
+
+impl CallbackSink {
+    pub fn new(send: SendFn) -> CallbackSink {
+        CallbackSink { send }
+    }
+}
+
+impl ExportSink for CallbackSink {
+    fn send(&mut self, signal: ExportSignal, endpoint: &str, body: &[u8]) -> Result<(), i32> {
+        if body.len() > i32::MAX as usize || endpoint.len() > i32::MAX as usize {
+            return Err(ERR_ARGUMENT);
+        }
+        let code = unsafe {
+            (self.send)(
+                signal as u32,
+                endpoint.as_ptr(),
+                endpoint.len() as i32,
+                body.as_ptr(),
+                body.len() as i32,
+            )
+        };
+        if code == 0 {
+            Ok(())
+        } else if code < 0 {
+            Err(code)
+        } else {
+            Err(ERR_STATE)
+        }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct ExportConfig {
-    pub endpoint: String,
+    pub traces_endpoint: String,
+    pub metrics_endpoint: String,
+    pub logs_endpoint: String,
     pub service_name: String,
     pub batch_max: usize,
     pub poll_ms: u64,
@@ -71,12 +131,17 @@ pub struct ExportConfig {
     pub base_backoff_ms: u64,
     pub disk_path: Option<PathBuf>,
     pub disk_max_bytes: u64,
+    pub export_metrics: bool,
+    pub export_logs: bool,
+    pub metrics_interval_ms: u64,
 }
 
 impl Default for ExportConfig {
     fn default() -> ExportConfig {
         ExportConfig {
-            endpoint: "http://127.0.0.1:4318/v1/traces".into(),
+            traces_endpoint: "http://127.0.0.1:4318/v1/traces".into(),
+            metrics_endpoint: "http://127.0.0.1:4318/v1/metrics".into(),
+            logs_endpoint: "http://127.0.0.1:4318/v1/logs".into(),
             service_name: "unimetry".into(),
             batch_max: MAX_BATCH,
             poll_ms: DEFAULT_POLL_MS,
@@ -84,6 +149,9 @@ impl Default for ExportConfig {
             base_backoff_ms: 25,
             disk_path: None,
             disk_max_bytes: 4 * 1024 * 1024,
+            export_metrics: true,
+            export_logs: true,
+            metrics_interval_ms: 1000,
         }
     }
 }
@@ -92,6 +160,8 @@ impl Default for ExportConfig {
 pub struct ExportStats {
     pub exported_batches: u64,
     pub exported_spans: u64,
+    pub exported_metric_points: u64,
+    pub exported_logs: u64,
     pub export_failures: u64,
     pub retries: u64,
     pub disk_enqueued: u64,
@@ -106,7 +176,7 @@ struct Shared {
     stats: Mutex<ExportStats>,
 }
 
-/// Runs until `stop`. Holds a raw pointer to the process engine (never freed).
+/// Runs until `stop`.
 pub struct ExportHandle {
     shared: Arc<Shared>,
     join: Option<JoinHandle<()>>,
@@ -117,6 +187,14 @@ impl ExportHandle {
         Self::start(engine, config, Box::new(NullSink))
     }
 
+    pub fn start_callback(
+        engine: &'static Engine,
+        config: ExportConfig,
+        send: SendFn,
+    ) -> Result<ExportHandle, i32> {
+        Self::start(engine, config, Box::new(CallbackSink::new(send)))
+    }
+
     pub fn start_counting(
         engine: &'static Engine,
         config: ExportConfig,
@@ -124,7 +202,7 @@ impl ExportHandle {
     ) -> Result<(ExportHandle, Arc<Mutex<CountingSink>>), i32> {
         let shared_sink = Arc::new(Mutex::new(sink));
         let sink_for_thread = Arc::clone(&shared_sink);
-        let handle = Self::start_with(
+        let handle = Self::start(
             engine,
             config,
             Box::new(SharedCountingSink(sink_for_thread)),
@@ -133,14 +211,6 @@ impl ExportHandle {
     }
 
     pub fn start(
-        engine: &'static Engine,
-        config: ExportConfig,
-        sink: Box<dyn ExportSink>,
-    ) -> Result<ExportHandle, i32> {
-        Self::start_with(engine, config, sink)
-    }
-
-    fn start_with(
         engine: &'static Engine,
         config: ExportConfig,
         mut sink: Box<dyn ExportSink>,
@@ -164,6 +234,7 @@ impl ExportHandle {
                     None => None,
                 };
                 let mut batch = [FinishedSpan::default(); MAX_BATCH];
+                let mut last_metrics = Instant::now();
                 while !wake.stop.load(Ordering::Acquire) {
                     {
                         let guard = wake.wake_state.lock().unwrap();
@@ -176,9 +247,27 @@ impl ExportHandle {
                     if let Ok(mut stats) = wake.stats.lock() {
                         stats.wakeups += 1;
                     }
-                    drain_once(engine, &config, &mut sink, &mut disk, &mut batch, &wake);
+                    drain_traces(engine, &config, &mut sink, &mut disk, &mut batch, &wake);
+                    if config.export_logs {
+                        drain_logs(engine, &config, &mut sink, &mut disk, &wake);
+                    }
+                    if config.export_metrics
+                        && last_metrics.elapsed()
+                            >= Duration::from_millis(config.metrics_interval_ms.max(50))
+                    {
+                        drain_metrics(engine, &config, &mut sink, &mut disk, &wake);
+                        last_metrics = Instant::now();
+                    }
+                    flush_disk(&config, &mut sink, &mut disk, &wake);
                 }
-                drain_once(engine, &config, &mut sink, &mut disk, &mut batch, &wake);
+                drain_traces(engine, &config, &mut sink, &mut disk, &mut batch, &wake);
+                if config.export_logs {
+                    drain_logs(engine, &config, &mut sink, &mut disk, &wake);
+                }
+                if config.export_metrics {
+                    drain_metrics(engine, &config, &mut sink, &mut disk, &wake);
+                }
+                flush_disk(&config, &mut sink, &mut disk, &wake);
                 clear_wake();
             })
             .map_err(|_| ERR_STATE)?;
@@ -224,12 +313,15 @@ impl Drop for ExportHandle {
 struct SharedCountingSink(Arc<Mutex<CountingSink>>);
 
 impl ExportSink for SharedCountingSink {
-    fn send(&mut self, endpoint: &str, body: &[u8]) -> Result<(), i32> {
-        self.0.lock().map_err(|_| ERR_STATE)?.send(endpoint, body)
+    fn send(&mut self, signal: ExportSignal, endpoint: &str, body: &[u8]) -> Result<(), i32> {
+        self.0
+            .lock()
+            .map_err(|_| ERR_STATE)?
+            .send(signal, endpoint, body)
     }
 }
 
-fn drain_once(
+fn drain_traces(
     engine: &Engine,
     config: &ExportConfig,
     sink: &mut Box<dyn ExportSink>,
@@ -237,64 +329,251 @@ fn drain_once(
     batch: &mut [FinishedSpan; MAX_BATCH],
     wake: &Shared,
 ) {
+    if config.traces_endpoint.is_empty() {
+        // Still clear the queue so live slots free.
+        while engine.span_pop_many(&mut batch[..config.batch_max]) > 0 {}
+        return;
+    }
     loop {
         let n = engine.span_pop_many(&mut batch[..config.batch_max]);
         if n == 0 {
-            if let Some(q) = disk.as_mut() {
-                match q.pop() {
-                    Ok(Some(body)) => {
-                        let _ = send_with_retry(config, sink, &body, wake, 0);
-                        continue;
-                    }
-                    _ => break,
-                }
-            }
             break;
         }
         let payload = encode_traces_json(&batch[..n], &config.service_name, |id| format!("span#{id}"));
-        let body = payload.into_bytes();
-        if send_with_retry(config, sink, &body, wake, n as u64) {
-            continue;
+        dispatch(
+            ExportSignal::Traces,
+            &config.traces_endpoint,
+            payload.into_bytes(),
+            n as u64,
+            0,
+            0,
+            config,
+            sink,
+            disk,
+            wake,
+        );
+    }
+}
+
+fn drain_logs(
+    engine: &Engine,
+    config: &ExportConfig,
+    sink: &mut Box<dyn ExportSink>,
+    disk: &mut Option<DiskQueue>,
+    wake: &Shared,
+) {
+    let mut body = vec![0u8; LOG_BODY_CAP];
+    if config.logs_endpoint.is_empty() {
+        while engine.logs().pop(&mut body).is_some() {}
+        return;
+    }
+    let mut batch: Vec<(LogRecord, Vec<u8>)> = Vec::with_capacity(32);
+    while let Some(record) = engine.logs().pop(&mut body) {
+        let len = (record.body_len as usize).min(body.len());
+        batch.push((record, body[..len].to_vec()));
+        if batch.len() >= 32 {
+            break;
         }
-        if let Some(q) = disk.as_mut() {
-            match q.push(&body) {
-                Ok(()) => {
-                    if let Ok(mut stats) = wake.stats.lock() {
-                        stats.disk_enqueued += 1;
-                        stats.disk_dropped = q.dropped();
-                    }
-                }
-                Err(_) => {
-                    if let Ok(mut stats) = wake.stats.lock() {
-                        stats.disk_dropped = q.dropped() + 1;
-                        stats.export_failures += 1;
-                    }
+    }
+    if batch.is_empty() {
+        return;
+    }
+    let refs: Vec<(LogRecord, &[u8])> = batch
+        .iter()
+        .map(|(record, bytes)| (*record, bytes.as_slice()))
+        .collect();
+    let payload = encode_logs_json(&refs, &config.service_name);
+    let count = batch.len() as u64;
+    dispatch(
+        ExportSignal::Logs,
+        &config.logs_endpoint,
+        payload.into_bytes(),
+        0,
+        0,
+        count,
+        config,
+        sink,
+        disk,
+        wake,
+    );
+}
+
+fn drain_metrics(
+    engine: &Engine,
+    config: &ExportConfig,
+    sink: &mut Box<dyn ExportSink>,
+    disk: &mut Option<DiskQueue>,
+    wake: &Shared,
+) {
+    if config.metrics_endpoint.is_empty() {
+        return;
+    }
+    let info = match engine.metrics_collect() {
+        Ok(info) if info.points > 0 => info,
+        _ => return,
+    };
+    let metrics = engine.metrics();
+    let mut owned_names: Vec<(String, String, Kind, Option<Vec<u64>>)> = Vec::new();
+    let mut points: Vec<PointScratch> = Vec::new();
+    for index in 0..info.points as usize {
+        let Some(point) = metrics.point(index) else {
+            continue;
+        };
+        let Some((name, unit, kind, _)) = metrics.series_info(point.series) else {
+            continue;
+        };
+        let buckets = if kind == Kind::Histogram {
+            metrics
+                .buckets(point.bucket_index)
+                .map(|b| b.to_vec())
+        } else {
+            None
+        };
+        owned_names.push((name, unit, kind, buckets));
+        points.push(PointScratch { point });
+    }
+    if points.is_empty() {
+        return;
+    }
+    let export_points: Vec<MetricExportPoint<'_>> = points
+        .iter()
+        .zip(owned_names.iter())
+        .map(|(scratch, (name, unit, kind, buckets))| MetricExportPoint {
+            name,
+            unit,
+            kind: *kind,
+            point: scratch.point,
+            buckets: buckets.as_deref(),
+        })
+        .collect();
+    let payload = encode_metrics_json(
+        &export_points,
+        &config.service_name,
+        info.start_unix_nanos,
+        info.end_unix_nanos,
+    );
+    let count = export_points.len() as u64;
+    dispatch(
+        ExportSignal::Metrics,
+        &config.metrics_endpoint,
+        payload.into_bytes(),
+        0,
+        count,
+        0,
+        config,
+        sink,
+        disk,
+        wake,
+    );
+}
+
+struct PointScratch {
+    point: crate::metrics::Point,
+}
+
+fn dispatch(
+    signal: ExportSignal,
+    endpoint: &str,
+    body: Vec<u8>,
+    spans: u64,
+    metric_points: u64,
+    logs: u64,
+    config: &ExportConfig,
+    sink: &mut Box<dyn ExportSink>,
+    disk: &mut Option<DiskQueue>,
+    wake: &Shared,
+) {
+    if send_with_retry(signal, endpoint, sink, &body, config, wake) {
+        if let Ok(mut stats) = wake.stats.lock() {
+            stats.exported_batches += 1;
+            stats.exported_spans += spans;
+            stats.exported_metric_points += metric_points;
+            stats.exported_logs += logs;
+        }
+        return;
+    }
+    if let Some(q) = disk.as_mut() {
+        // Prefix durable batches with signal byte so replay knows the endpoint kind.
+        let mut stored = Vec::with_capacity(1 + body.len());
+        stored.push(signal as u8);
+        stored.extend_from_slice(&body);
+        match q.push(&stored) {
+            Ok(()) => {
+                if let Ok(mut stats) = wake.stats.lock() {
+                    stats.disk_enqueued += 1;
+                    stats.disk_dropped = q.dropped();
                 }
             }
-        } else if let Ok(mut stats) = wake.stats.lock() {
-            stats.export_failures += 1;
+            Err(_) => {
+                if let Ok(mut stats) = wake.stats.lock() {
+                    stats.disk_dropped = q.dropped() + 1;
+                    stats.export_failures += 1;
+                }
+            }
+        }
+    } else if let Ok(mut stats) = wake.stats.lock() {
+        stats.export_failures += 1;
+    }
+}
+
+fn flush_disk(
+    config: &ExportConfig,
+    sink: &mut Box<dyn ExportSink>,
+    disk: &mut Option<DiskQueue>,
+    wake: &Shared,
+) {
+    let Some(q) = disk.as_mut() else {
+        return;
+    };
+    // Peek + ack: the batch remains on disk until the sink accepts it.
+    while let Ok(Some(stored)) = q.peek() {
+        if stored.is_empty() {
+            let _ = q.ack_front();
+            continue;
+        }
+        let stored_signal = match stored[0] {
+            0 => ExportSignal::Traces,
+            1 => ExportSignal::Metrics,
+            2 => ExportSignal::Logs,
+            _ => ExportSignal::Traces,
+        };
+        let endpoint = endpoint_for(config, stored_signal);
+        if endpoint.is_empty() {
+            break;
+        }
+        let body = &stored[1..];
+        if send_with_retry(stored_signal, endpoint, sink, body, config, wake) {
+            if q.ack_front().is_ok() {
+                if let Ok(mut stats) = wake.stats.lock() {
+                    stats.exported_batches += 1;
+                }
+            }
+        } else {
+            break;
         }
     }
 }
 
+fn endpoint_for(config: &ExportConfig, signal: ExportSignal) -> &str {
+    match signal {
+        ExportSignal::Traces => &config.traces_endpoint,
+        ExportSignal::Metrics => &config.metrics_endpoint,
+        ExportSignal::Logs => &config.logs_endpoint,
+    }
+}
 
 fn send_with_retry(
-    config: &ExportConfig,
+    signal: ExportSignal,
+    endpoint: &str,
     sink: &mut Box<dyn ExportSink>,
     body: &[u8],
+    config: &ExportConfig,
     wake: &Shared,
-    spans: u64,
 ) -> bool {
     let mut attempt = 0u32;
     loop {
-        match sink.send(&config.endpoint, body) {
-            Ok(()) => {
-                if let Ok(mut stats) = wake.stats.lock() {
-                    stats.exported_batches += 1;
-                    stats.exported_spans += spans;
-                }
-                return true;
-            }
+        match sink.send(signal, endpoint, body) {
+            Ok(()) => return true,
             Err(_) => {
                 attempt += 1;
                 if let Ok(mut stats) = wake.stats.lock() {
@@ -303,8 +582,9 @@ fn send_with_retry(
                 if attempt > config.max_retries {
                     return false;
                 }
-                let delay = config.base_backoff_ms.saturating_mul(1u64 << (attempt - 1).min(4));
-                // Jitter: mix in a cheap tick.
+                let delay = config
+                    .base_backoff_ms
+                    .saturating_mul(1u64 << (attempt - 1).min(4));
                 let jitter = Instant::now().elapsed().as_nanos() as u64 % (delay / 2 + 1);
                 thread::sleep(Duration::from_millis(delay + jitter));
             }
@@ -340,8 +620,6 @@ pub fn notify_span_queued() {
 mod tests {
     use super::*;
     use crate::engine::Config;
-    use crate::spans::FLAG_SAMPLED;
-    use std::sync::Mutex as StdMutex;
 
     #[test]
     fn worker_exports_finished_spans() {
@@ -361,6 +639,8 @@ mod tests {
             ExportConfig {
                 poll_ms: 5,
                 max_retries: 0,
+                export_metrics: false,
+                export_logs: false,
                 ..ExportConfig::default()
             },
             CountingSink::new(),
@@ -370,7 +650,6 @@ mod tests {
             let started = engine.span_start(name, None).unwrap();
             engine.span_end(started.handle).unwrap();
         }
-        // Wait until exported.
         for _ in 0..200 {
             if sink.lock().unwrap().ok >= 1 {
                 break;
@@ -382,7 +661,100 @@ mod tests {
         assert!(got.ok >= 1, "ok={}", got.ok);
         assert!(got.bytes > 0);
         assert_eq!(got.fail, 0);
-        let _ = FLAG_SAMPLED;
-        let _ = StdMutex::new(());
+    }
+
+    #[test]
+    fn failed_send_persists_then_resends_after_recovery() {
+        let dir = std::env::temp_dir().join(format!("unimetry-export-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("q.bin");
+        let engine = Box::leak(Box::new(
+            Engine::new(Config {
+                shards: 1,
+                span_slots_per_shard: 64,
+                span_queue_per_shard: 64,
+                ..Config::default()
+            })
+            .unwrap(),
+        ));
+        engine.start();
+        let name = engine.span_register_name("export.disk").unwrap();
+        let (handle, sink) = ExportHandle::start_counting(
+            engine,
+            ExportConfig {
+                poll_ms: 5,
+                max_retries: 0,
+                export_metrics: false,
+                export_logs: false,
+                disk_path: Some(path),
+                disk_max_bytes: 64 * 1024,
+                ..ExportConfig::default()
+            },
+            CountingSink {
+                ok: 0,
+                fail: 0,
+                bytes: 0,
+                fail_next: 2,
+            },
+        )
+        .unwrap();
+        for _ in 0..16 {
+            let started = engine.span_start(name, None).unwrap();
+            engine.span_end(started.handle).unwrap();
+        }
+        for _ in 0..200 {
+            if handle.stats().disk_enqueued > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(handle.stats().disk_enqueued > 0, "expected durable enqueue after send failures");
+        sink.lock().unwrap().fail_next = 0;
+        for _ in 0..400 {
+            if handle.stats().exported_batches > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let stats = handle.stats();
+        handle.stop();
+        assert!(stats.exported_batches > 0, "expected resend after recovery");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_while_exporting_joins_without_deadlock() {
+        let engine = Box::leak(Box::new(
+            Engine::new(Config {
+                shards: 2,
+                span_slots_per_shard: 128,
+                span_queue_per_shard: 128,
+                ..Config::default()
+            })
+            .unwrap(),
+        ));
+        engine.start();
+        let name = engine.span_register_name("export.stop").unwrap();
+        let (handle, _sink) = ExportHandle::start_counting(
+            engine,
+            ExportConfig {
+                poll_ms: 5,
+                max_retries: 0,
+                export_metrics: false,
+                export_logs: false,
+                ..ExportConfig::default()
+            },
+            CountingSink::new(),
+        )
+        .unwrap();
+        for _ in 0..64 {
+            let started = engine.span_start(name, None).unwrap();
+            engine.span_end(started.handle).unwrap();
+        }
+        // stop must join promptly even with queued work.
+        let begin = Instant::now();
+        handle.stop();
+        assert!(begin.elapsed() < Duration::from_secs(2), "stop hung");
     }
 }

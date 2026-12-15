@@ -1,0 +1,39 @@
+runtime=IL2CPP
+unity=2021.3.12f1
+debug_build=1
+timing_role=diagnostic
+scenarios=export_null,export_callback,export_disk,alloc_protocol,queue_overflow,export_frames_off_on
+abi=5
+frame_seconds=5
+spans_per_frame=100
+latency name=p5_lat_span_export_on threads=1 batch=1 samples=2000 p50_ns=100 p99_ns=1300 ok=2000 sampled=1
+latency name=p5_lat_span_unsampled_export_on threads=1 batch=1 samples=2000 p50_ns=0 p99_ns=100 ok=2000 sampled=0
+verify name=p5_null_exported_spans_gt0 expected=1 actual=1 ok=1
+verify name=p5_null_export_failures_eq0 expected=0 actual=0 ok=1
+export_stats exported_batches=16 exported_spans=2000 wakeups=7
+verify name=p5_callback_ok_gt0 expected=1 actual=1 ok=1
+verify name=p5_callback_exported_spans_gt0 expected=1 actual=1 ok=1
+callback_ok=2 callback_bytes=52106 exported_spans=256
+verify name=p5_disk_enqueued_gt0 expected=1 actual=1 ok=1
+disk_enqueued=1 disk_dropped=0 export_failures=0
+alloc_control name=positive_256kib gc_alloc_count=1 gc_alloc_marker=41 available=1
+verify name=p5_alloc_probe_available expected=1 actual=1 ok=1
+verify name=p5_alloc_probe_positive_control_count_gt0 expected=1 actual=1 ok=1
+alloc_record name=record_path_export_off phase=warmup iterations=32 managed_gc_alloc_count=0 managed_available=1 rust_alloc_count=0 rust_alloc_bytes=0
+alloc_record name=record_path_export_off phase=steady iterations=2000 managed_gc_alloc_count=0 managed_available=1 rust_alloc_count=0 rust_alloc_bytes=0 rust_alloc_count_after_settle=0 rust_alloc_bytes_after_settle=0 record_ns_per_frame=16302
+verify name=p5_record_path_export_off_steady_managed_alloc_eq0 expected=0 actual=0 ok=1
+alloc_record name=record_path_export_on phase=warmup iterations=32 managed_gc_alloc_count=0 managed_available=1 rust_alloc_count=5096 rust_alloc_bytes=757541
+alloc_record name=record_path_export_on phase=steady iterations=2000 managed_gc_alloc_count=0 managed_available=1 rust_alloc_count=392280 rust_alloc_bytes=61685528 rust_alloc_count_after_settle=457907 rust_alloc_bytes_after_settle=71996991 record_ns_per_frame=15409
+verify name=p5_record_path_export_on_steady_managed_alloc_eq0 expected=0 actual=0 ok=1
+verify name=p5_alloc_export_on_exported_spans_gt0 expected=1 actual=1 ok=1
+queue_overflow attempts=256 dropped_queue=504 dropped_full=0 ended=512 live=0 elapsed_ms=0 managed_gc_alloc_count=0 managed_available=1
+verify name=p5_overflow_dropped_queue_gt0 expected=1 actual=1 ok=1
+verify name=p5_overflow_elapsed_under_2000ms expected=1 actual=1 ok=1
+verify name=p5_overflow_managed_alloc_eq0 expected=0 actual=0 ok=1
+frame_series=p5_frames_native_span_export_off frames=300 exporter=0 work_p50_us=24 work_p95_us=28 work_p99_us=30 work_p999_us=31 work_max_us=31 work_over_16667us=0 live_p50=0 live_p99=0 live_max=0 gc0=0 rss_delta=-57704448 rust_live_delta=0 rust_alloc_count=0 rust_alloc_bytes=0 mono_used_delta=0 sink=33000
+frame_slow name=p5_frames_native_span_export_off over_100us=0 first=
+frame_series=p5_frames_native_span_export_on frames=300 exporter=1 work_p50_us=17 work_p95_us=30 work_p99_us=135 work_p999_us=778 work_max_us=778 work_over_16667us=0 live_p50=0 live_p99=0 live_max=0 gc0=0 rss_delta=-6651904 rust_live_delta=0 rust_alloc_count=127977 rust_alloc_bytes=17267033 mono_used_delta=0 sink=33000
+export_delta name=p5_frames_native_span_export_on batches=582 spans=31785 wakeups=928 failures=0
+frame_slow name=p5_frames_native_span_export_on over_100us=5 first=268:211@0e533/28586/812,269:167@0e535/28685/814,278:125@0e549/29585/844,291:778@0e569/30885/887,297:135@0e577/31485/906
+verify name=p5_frames_exported_spans_gt0 expected=1 actual=1 ok=1
+verify_failures=0

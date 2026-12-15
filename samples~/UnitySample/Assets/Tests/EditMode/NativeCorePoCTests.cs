@@ -129,5 +129,27 @@ namespace Unimetry.Tests
             Assert.That(report, Does.Contain("latency name=p2_lat_span_t4 "));
             Assert.That(report, Does.Contain("verify_failures=0"), "A phase lost or repeated records.");
         }
+
+        [Test]
+        [Timeout(1800000)]
+        public void NativeCore_Phase5ExporterOn()
+        {
+            if (!NativeCoreProbe.LibraryExists)
+            {
+                Assert.Ignore("Native core dylib is absent. Run Native~/core/build.sh.");
+            }
+
+            var report = NativeCorePhase5Scenarios.Measure();
+            TestContext.WriteLine(report);
+            Assert.That(report, Does.Contain("latency name=p5_lat_span_export_on"));
+            Assert.That(report, Does.Contain("callback_ok="));
+            Assert.That(report, Does.Contain("disk_enqueued="));
+            Assert.That(report, Does.Contain("frame_series=p5_frames_native_span_export_off"));
+            Assert.That(report, Does.Contain("frame_series=p5_frames_native_span_export_on"));
+            Assert.That(report, Does.Contain("alloc_control name=positive_256kib"));
+            Assert.That(report, Does.Contain("alloc_record name=record_path_export_on"));
+            Assert.That(report, Does.Contain("queue_overflow attempts="));
+            Assert.That(report, Does.Contain("verify_failures=0"), "Phase 5 export checks failed.");
+        }
     }
 }

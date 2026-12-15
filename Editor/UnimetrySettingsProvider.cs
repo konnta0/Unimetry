@@ -39,6 +39,7 @@ namespace Unimetry.Editor
 
             var serialized = new SerializedObject(settings);
             serialized.Update();
+            EditorGUILayout.PropertyField(serialized.FindProperty("Backend"));
             EditorGUILayout.PropertyField(serialized.FindProperty("Endpoint"));
             EditorGUILayout.PropertyField(serialized.FindProperty("ServiceName"));
             EditorGUILayout.PropertyField(serialized.FindProperty("ServiceVersion"));

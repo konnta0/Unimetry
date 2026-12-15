@@ -1,0 +1,7 @@
+OK abi=5 counter=1000 span=1
+host         PASS dlopen + ABI round trip
+OK abi=5 counter=1000 span=1
+ios-sim      PASS static link (__Internal style) + ABI round trip in the iOS simulator
+ios-device   BUILD-ONLY static library links into an arm64 iOS executable (needs a device to run)
+android      BUILD-ONLY aarch64 .so, 43 exported unimetry_ symbols, LOAD align 0x4000 , needs: libdl.so libc.so (no device or arm64 emulator image here)
+windows      BUILD-ONLY both Windows targets compile to static libraries (link and LoadLibrary run in CI: .github/workflows/native-core-platform.yml)

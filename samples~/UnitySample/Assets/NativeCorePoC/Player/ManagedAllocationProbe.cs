@@ -42,6 +42,18 @@ namespace Unimetry.NativeCore
         public static ManagedAllocation Measure(Action action, int iterations)
         {
             action();
+            return MeasureRaw(action, iterations);
+        }
+
+        /// <summary>
+        /// Counts allocations for <paramref name="iterations"/> calls with no internal warm-up call.
+        /// Use this to measure the warm-up phase itself, or when the caller already warmed the path.
+        /// </summary>
+        /// <param name="action">Code to measure.</param>
+        /// <param name="iterations">How many times to run it while counting.</param>
+        /// <returns>The totals for all iterations.</returns>
+        public static ManagedAllocation MeasureRaw(Action action, int iterations)
+        {
             using (var allocations = NativeCoreBench.MarkerSum.Create("GC.Alloc", SampleCapacity))
             {
                 allocations.Start();

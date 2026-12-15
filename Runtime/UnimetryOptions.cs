@@ -9,6 +9,12 @@ namespace Unimetry
     public sealed class UnimetryOptions
     {
         /// <summary>
+        /// Telemetry implementation. Defaults to <see cref="TelemetryBackend.Managed"/>.
+        /// <see cref="TelemetryBackend.Native"/> is experimental and falls back to managed when the native library is unavailable.
+        /// </summary>
+        public TelemetryBackend Backend { get; set; } = TelemetryBackend.Managed;
+
+        /// <summary>
         /// OTLP/HTTP base endpoint, for example <c>https://collector.example.com:4318</c>.
         /// </summary>
         public string Endpoint { get; set; } = string.Empty;

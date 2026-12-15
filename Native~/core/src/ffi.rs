@@ -13,7 +13,7 @@ use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -957,6 +957,42 @@ mod tests {
 
 // ---- export (Phase 4) --------------------------------------------------------------------
 
+/// Host send callback for `unimetry_export_start_callback`. Returns 0 on success.
+pub type ExportSendFn = unsafe extern "C" fn(
+    signal: u32,
+    endpoint: *const u8,
+    endpoint_len: i32,
+    body: *const u8,
+    body_len: i32,
+) -> i32;
+
+/// Optional exporter settings. A null pointer selects library defaults (metrics+logs on).
+/// Zero lengths keep default endpoint strings. When `struct_size` is set, `flags` are authoritative:
+/// bit 0 metrics, bit 1 logs, bit 2 durable disk when `disk_path` is set (zero flags => traces only).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ExportConfigRaw {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub batch_max: u32,
+    pub poll_ms: u32,
+    pub max_retries: u32,
+    pub base_backoff_ms: u32,
+    pub metrics_interval_ms: u32,
+    pub reserved: u32,
+    pub disk_max_bytes: u64,
+    pub traces_endpoint: *const u8,
+    pub traces_endpoint_len: i32,
+    pub metrics_endpoint: *const u8,
+    pub metrics_endpoint_len: i32,
+    pub logs_endpoint: *const u8,
+    pub logs_endpoint_len: i32,
+    pub service_name: *const u8,
+    pub service_name_len: i32,
+    pub disk_path: *const u8,
+    pub disk_path_len: i32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct ExportStatsRaw {
@@ -967,6 +1003,94 @@ pub struct ExportStatsRaw {
     pub disk_enqueued: u64,
     pub disk_dropped: u64,
     pub wakeups: u64,
+    pub exported_metric_points: u64,
+    pub exported_logs: u64,
+}
+
+const EXPORT_FLAG_METRICS: u32 = 1;
+const EXPORT_FLAG_LOGS: u32 = 2;
+const EXPORT_FLAG_DISK: u32 = 4;
+
+unsafe fn export_config_from_raw(raw: *const ExportConfigRaw) -> Result<crate::export::ExportConfig, i32> {
+    let mut config = crate::export::ExportConfig::default();
+    if raw.is_null() {
+        return Ok(config);
+    }
+    if !raw.is_aligned() {
+        return Err(ERR_ARGUMENT);
+    }
+    let value = *raw;
+    if value.struct_size != 0 && (value.struct_size as usize) < std::mem::size_of::<ExportConfigRaw>() {
+        return Err(ERR_ARGUMENT);
+    }
+    if value.batch_max != 0 {
+        config.batch_max = value.batch_max as usize;
+    }
+    if value.poll_ms != 0 {
+        config.poll_ms = value.poll_ms as u64;
+    }
+    if value.max_retries != 0 {
+        config.max_retries = value.max_retries;
+    }
+    if value.base_backoff_ms != 0 {
+        config.base_backoff_ms = value.base_backoff_ms as u64;
+    }
+    if value.metrics_interval_ms != 0 {
+        config.metrics_interval_ms = value.metrics_interval_ms as u64;
+    }
+    if value.disk_max_bytes != 0 {
+        config.disk_max_bytes = value.disk_max_bytes;
+    }
+    if value.traces_endpoint_len != 0 {
+        config.traces_endpoint = text(
+            value.traces_endpoint,
+            value.traces_endpoint_len,
+            MAX_TEXT_BYTES,
+            true,
+        )?
+        .into();
+    }
+    if value.metrics_endpoint_len != 0 {
+        config.metrics_endpoint = text(
+            value.metrics_endpoint,
+            value.metrics_endpoint_len,
+            MAX_TEXT_BYTES,
+            true,
+        )?
+        .into();
+    }
+    if value.logs_endpoint_len != 0 {
+        config.logs_endpoint = text(
+            value.logs_endpoint,
+            value.logs_endpoint_len,
+            MAX_TEXT_BYTES,
+            true,
+        )?
+        .into();
+    }
+    if value.service_name_len != 0 {
+        config.service_name = text(
+            value.service_name,
+            value.service_name_len,
+            MAX_NAME_BYTES,
+            false,
+        )?
+        .into();
+    }
+    // A non-zero struct_size means the host filled the struct; flag bits are then authoritative
+    // (zero flags => traces only). A null config pointer keeps library defaults (metrics+logs on).
+    if value.struct_size != 0 {
+        config.export_metrics = (value.flags & EXPORT_FLAG_METRICS) != 0;
+        config.export_logs = (value.flags & EXPORT_FLAG_LOGS) != 0;
+        if (value.flags & EXPORT_FLAG_DISK) != 0 && value.disk_path_len > 0 {
+            let path = text(value.disk_path, value.disk_path_len, MAX_TEXT_BYTES, false)?;
+            config.disk_path = Some(std::path::PathBuf::from(path));
+        }
+    } else if value.disk_path_len > 0 {
+        let path = text(value.disk_path, value.disk_path_len, MAX_TEXT_BYTES, false)?;
+        config.disk_path = Some(std::path::PathBuf::from(path));
+    }
+    Ok(config)
 }
 
 /// Starts a background exporter that drains finished spans into a null sink (encode + drop).
@@ -974,7 +1098,35 @@ pub struct ExportStatsRaw {
 pub unsafe extern "C" fn unimetry_export_start_null() -> i32 {
     code(guard(|| {
         let engine = crate::current().ok_or(ERR_STATE)?;
-        crate::export::start_null_process_exporter(engine)
+        crate::export::start_null_process_exporter(engine, crate::export::ExportConfig::default())
+    }))
+}
+
+/// Starts the null exporter with optional settings. `config` may be null for defaults.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_export_start_null_with_config(config: *const ExportConfigRaw) -> i32 {
+    code(guard(|| {
+        let engine = crate::current().ok_or(ERR_STATE)?;
+        let parsed = export_config_from_raw(config)?;
+        crate::export::start_null_process_exporter(engine, parsed)
+    }))
+}
+
+/// Starts the exporter with a host send callback (HTTP from C#). `config` may be null.
+/// `send` is a function pointer cast to `usize` so the C# binding stays an `UIntPtr` on Unity 2021.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_export_start_callback(
+    config: *const ExportConfigRaw,
+    send: usize,
+) -> i32 {
+    code(guard(|| {
+        let engine = crate::current().ok_or(ERR_STATE)?;
+        if send == 0 {
+            return Err(ERR_ARGUMENT);
+        }
+        let send: ExportSendFn = std::mem::transmute(send);
+        let parsed = export_config_from_raw(config)?;
+        crate::export::start_callback_process_exporter(engine, parsed, send)
     }))
 }
 
@@ -1003,6 +1155,8 @@ pub unsafe extern "C" fn unimetry_export_stats(out: *mut ExportStatsRaw) -> i32 
             disk_enqueued: stats.disk_enqueued,
             disk_dropped: stats.disk_dropped,
             wakeups: stats.wakeups,
+            exported_metric_points: stats.exported_metric_points,
+            exported_logs: stats.exported_logs,
         };
         Ok(())
     }))

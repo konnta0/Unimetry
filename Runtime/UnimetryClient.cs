@@ -16,6 +16,8 @@ namespace Unimetry
         private static readonly object Gate = new();
         private static UnimetryRuntime runtime;
         private static bool shuttingDown;
+        private static TelemetryBackend activeBackend = TelemetryBackend.Managed;
+        private static string backendFallbackReason = string.Empty;
 #if !UNIMETRY_UNITASK
         private static SynchronizationContext mainThreadContext;
         private static TaskScheduler mainThreadScheduler;
@@ -36,6 +38,35 @@ namespace Unimetry
         }
 
         /// <summary>
+        /// Backend actually running after <see cref="Initialize"/>. May differ from
+        /// <see cref="UnimetryOptions.Backend"/> when native init fails and managed is used.
+        /// </summary>
+        public static TelemetryBackend ActiveBackend
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    return activeBackend;
+                }
+            }
+        }
+
+        /// <summary>
+        /// When native was requested but managed is active, explains why. Empty when no fallback occurred.
+        /// </summary>
+        public static string BackendFallbackReason
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    return backendFallbackReason ?? string.Empty;
+                }
+            }
+        }
+
+        /// <summary>
         /// Initializes Unimetry with the supplied options and starts automatic error capture.
         /// </summary>
         /// <param name="options">Runtime configuration.</param>
@@ -47,6 +78,30 @@ namespace Unimetry
             }
 
             options.Validate();
+
+            var requested = options.Backend;
+            var fallbackReason = string.Empty;
+            var pipelineBackend = TelemetryBackend.Managed;
+            if (requested == TelemetryBackend.Native)
+            {
+                // Full native hot-path migration is still in progress. Probe + init the process-wide
+                // engine when the library is present; record/export pipelines stay managed until
+                // Phase 6 quality gates clear defaulting. Missing library → managed-only.
+                if (!Internal.NativeCoreHost.TryInitialize(out var nativeReason))
+                {
+                    fallbackReason = nativeReason;
+                    UnityEngine.Debug.LogWarning(
+                        "[Unimetry] Native backend unavailable (" + nativeReason + "); using managed runtime.");
+                }
+                else
+                {
+                    fallbackReason = "native_core_attached_pipelines_managed";
+                    UnityEngine.Debug.LogWarning(
+                        "[Unimetry] Native backend selected: core engine initialized, but the shipping " +
+                        "record/export pipelines still use the managed runtime until migration completes. " +
+                        "Native is not the default.");
+                }
+            }
 
             UnimetryRuntime created;
             lock (Gate)
@@ -61,6 +116,8 @@ namespace Unimetry
 #if !UNIMETRY_UNITASK
                 CaptureMainThreadContext();
 #endif
+                activeBackend = pipelineBackend;
+                backendFallbackReason = fallbackReason ?? string.Empty;
                 Volatile.Write(ref runtime, created);
             }
 
@@ -206,6 +263,9 @@ namespace Unimetry
                         }
 
                         current.Dispose();
+                        Internal.NativeCoreHost.Shutdown();
+                        activeBackend = TelemetryBackend.Managed;
+                        backendFallbackReason = string.Empty;
                     }
                     finally
                     {
@@ -240,6 +300,10 @@ namespace Unimetry
                     Internal.EventPipeline.Configure(null, null, false);
                     Internal.MetricPipeline.Configure(null, false);
                 }
+
+                Internal.NativeCoreHost.Shutdown();
+                activeBackend = TelemetryBackend.Managed;
+                backendFallbackReason = string.Empty;
             }
         }
 

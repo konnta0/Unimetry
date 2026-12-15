@@ -1,0 +1,25 @@
+runtime=IL2CPP
+unity=2021.3.12f1
+scenarios=export_null,export_callback,export_disk,export_frames_off_on
+abi=5
+frame_seconds=30
+spans_per_frame=100
+latency name=p5_lat_span_export_on threads=1 batch=1 samples=2000 p50_ns=100 p99_ns=300 ok=2000 sampled=1
+latency name=p5_lat_span_unsampled_export_on threads=1 batch=1 samples=2000 p50_ns=0 p99_ns=100 ok=2000 sampled=0
+verify name=p5_null_exported_spans_gt0 expected=1 actual=1 ok=1
+verify name=p5_null_export_failures_eq0 expected=0 actual=0 ok=1
+export_stats exported_batches=17 exported_spans=2000 wakeups=9
+verify name=p5_callback_ok_gt0 expected=1 actual=1 ok=1
+verify name=p5_callback_exported_spans_gt0 expected=1 actual=1 ok=1
+callback_ok=2 callback_bytes=52106 exported_spans=256
+verify name=p5_disk_enqueued_gt0 expected=1 actual=1 ok=1
+disk_enqueued=1 disk_dropped=0 export_failures=0
+alloc_probe name=p5_frames_native_span_export_off iterations=2000 gc_alloc_count=-1 gc_alloc_bytes=-1 available=0
+frame_series=p5_frames_native_span_export_off frames=1800 exporter=0 work_p50_us=24 work_p95_us=39 work_p99_us=186 work_p999_us=2293 work_max_us=2709 work_over_16667us=0 live_p50=0 live_p99=0 live_max=0 gc0=0 rss_delta=-62455808 rust_live_delta=0 mono_used_delta=0 sink=183000
+frame_slow name=p5_frames_native_span_export_off over_100us=32 first=191:783@0,214:116@0,300:129@0,318:148@0,341:137@0,364:306@0,365:198@0,406:2088@0,435:459@0,436:200@0,459:218@0,469:101@0,472:164@0,474:203@0,1041:126@0,1045:136@0,1063:907@0,1108:2293@0,1111:168@0,1150:250@0,1188:2709@0,1195:321@0,1460:259@0,1462:127@0,1464:280@0,1467:194@0,1477:167@0,1479:186@0,1497:144@0,1554:217@0,1649:131@0,1650:248@0
+alloc_probe name=p5_frames_native_span_export_on iterations=2000 gc_alloc_count=-1 gc_alloc_bytes=-1 available=0
+frame_series=p5_frames_native_span_export_on frames=1800 exporter=1 work_p50_us=23 work_p95_us=40 work_p99_us=50 work_p999_us=190 work_max_us=217 work_over_16667us=0 live_p50=0 live_p99=0 live_max=0 gc0=0 rss_delta=-15761408 rust_live_delta=-24803 mono_used_delta=0 sink=183000
+export_delta name=p5_frames_native_span_export_on batches=3657 spans=196344 wakeups=5461 failures=0
+frame_slow name=p5_frames_native_span_export_on over_100us=4 first=1233:217@0e2556/139644/3729,1234:155@0e2557/139744/3732,1245:103@0e2572/140844/3769,1246:190@0e2573/140944/3772
+verify name=p5_frames_exported_spans_gt0 expected=1 actual=1 ok=1
+verify_failures=0

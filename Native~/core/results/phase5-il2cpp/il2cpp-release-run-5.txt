@@ -1,0 +1,17 @@
+runtime=IL2CPP
+unity=2021.3.12f1
+scenarios=export_null,export_callback,export_disk,export_frames
+abi=5
+latency name=p5_lat_span_export_on threads=1 batch=1 samples=2000 p50_ns=100 p99_ns=400 ok=2000 sampled=1
+latency name=p5_lat_span_unsampled_export_on threads=1 batch=1 samples=2000 p50_ns=0 p99_ns=100 ok=2000 sampled=0
+verify name=p5_null_exported_spans_gt0 expected=1 actual=1 ok=1
+verify name=p5_null_export_failures_eq0 expected=0 actual=0 ok=1
+export_stats exported_batches=18 exported_spans=2000 wakeups=9
+verify name=p5_callback_ok_gt0 expected=1 actual=1 ok=1
+verify name=p5_callback_exported_spans_gt0 expected=1 actual=1 ok=1
+callback_ok=3 callback_bytes=52303 exported_spans=256
+verify name=p5_disk_enqueued_gt0 expected=1 actual=1 ok=1
+disk_enqueued=1 disk_dropped=0 export_failures=0
+frames name=p5_frames_native_span_export_on seconds=5 spans_per_frame=100 work_p50_us=15.7 work_p99_us=68.6 sink=33000
+verify name=p5_frames_exported_spans_gt0 expected=1 actual=1 ok=1
+verify_failures=0

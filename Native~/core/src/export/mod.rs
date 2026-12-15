@@ -1,4 +1,4 @@
-//! Background export: drain finished spans, encode OTLP JSON, optional durable queue, retry.
+//! Background export: drain finished spans/metrics/logs, encode OTLP JSON, durable queue, retry.
 //!
 //! Recording paths never wait on the exporter. The worker is woken by a condition variable when
 //! a span is queued, and also polls on a short interval so a missed wake cannot stall forever.
@@ -8,9 +8,11 @@ mod otlp_json;
 mod worker;
 
 pub use disk::DiskQueue;
-pub use otlp_json::encode_traces_json;
-pub use worker::{notify_span_queued, ExportConfig, ExportHandle, ExportStats, ExportSink};
-
+pub use otlp_json::{encode_logs_json, encode_metrics_json, encode_traces_json};
+pub use worker::{
+    notify_span_queued, CallbackSink, CountingSink, ExportConfig, ExportHandle, ExportSignal,
+    ExportSink, ExportStats, NullSink, SendFn,
+};
 
 use std::sync::Mutex;
 
@@ -20,12 +22,26 @@ use crate::{ERR_STATE};
 static PROCESS_EXPORTER: Mutex<Option<ExportHandle>> = Mutex::new(None);
 
 /// Starts the process-wide null exporter against `engine`.
-pub fn start_null_process_exporter(engine: &'static Engine) -> Result<(), i32> {
+pub fn start_null_process_exporter(engine: &'static Engine, config: ExportConfig) -> Result<(), i32> {
     let mut slot = PROCESS_EXPORTER.lock().map_err(|_| ERR_STATE)?;
     if slot.is_some() {
         return Err(ERR_STATE);
     }
-    *slot = Some(ExportHandle::start_null(engine, ExportConfig::default())?);
+    *slot = Some(ExportHandle::start_null(engine, config)?);
+    Ok(())
+}
+
+/// Starts the process-wide exporter with a host send callback.
+pub fn start_callback_process_exporter(
+    engine: &'static Engine,
+    config: ExportConfig,
+    send: SendFn,
+) -> Result<(), i32> {
+    let mut slot = PROCESS_EXPORTER.lock().map_err(|_| ERR_STATE)?;
+    if slot.is_some() {
+        return Err(ERR_STATE);
+    }
+    *slot = Some(ExportHandle::start_callback(engine, config, send)?);
     Ok(())
 }
 
