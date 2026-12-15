@@ -73,12 +73,18 @@ namespace Unimetry.NativeCore
                 return NativeCoreScenarios.Measure(counterId, spanId);
             }
 
+            if (mode == "phase2")
+            {
+                return NativeCorePhase2Scenarios.Measure();
+            }
+
             if (mode == "memory")
             {
                 return NativeCoreBench.Measure(counterId, spanId);
             }
 
-            return NativeCoreBench.Measure(counterId, spanId) + "\n" + NativeCoreScenarios.Measure(counterId, spanId);
+            var phase1 = NativeCoreBench.Measure(counterId, spanId) + "\n" + NativeCoreScenarios.Measure(counterId, spanId);
+            return phase1 + "\n" + NativeCorePhase2Scenarios.Measure();
         }
     }
 }

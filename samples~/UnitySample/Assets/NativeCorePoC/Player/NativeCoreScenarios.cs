@@ -411,7 +411,7 @@ namespace Unimetry.NativeCore
             });
         }
 
-        private static void AppendFrames(StringBuilder report, string name, Func<int> frame)
+        internal static void AppendFrames(StringBuilder report, string name, Func<int> frame)
         {
             var frames = FrameSeconds * FramesPerSecond;
             var work = new long[frames];
@@ -512,6 +512,7 @@ namespace Unimetry.NativeCore
             NativeCoreBench.AppendLong(report, "mono_used_start", secondMono[0]);
             NativeCoreBench.AppendLong(report, "mono_used_end", secondMono[FrameSeconds]);
             report.Append('\n');
+            AppendSlowFrames(report, name, work);
             for (var second = 0; second <= FrameSeconds; second += 5)
             {
                 report.Append("frame_trend name=").Append(name);
@@ -522,6 +523,34 @@ namespace Unimetry.NativeCore
                 NativeCoreBench.AppendLong(report, "gc0", secondGc0[second]);
                 report.Append('\n');
             }
+        }
+
+        /// <summary>Lists where the slow frames are (index:work in microseconds) to tell start-up cost from noise.</summary>
+        private static void AppendSlowFrames(StringBuilder report, string name, long[] work)
+        {
+            const long ThresholdMicroseconds = 100;
+            const int MaxListed = 40;
+            var listed = 0;
+            var total = 0;
+            var list = new StringBuilder();
+            for (var index = 0; index < work.Length; index++)
+            {
+                var micro = ToMicroseconds(work[index]);
+                if (micro <= ThresholdMicroseconds)
+                {
+                    continue;
+                }
+
+                total++;
+                if (listed < MaxListed)
+                {
+                    list.Append(listed == 0 ? "" : ",").Append(index).Append(':').Append(micro);
+                    listed++;
+                }
+            }
+
+            report.Append("frame_slow name=").Append(name).Append(" over_100us=").Append(total)
+                .Append(" first=").Append(list).Append('\n');
         }
 
         private static long ToMicroseconds(long ticks)

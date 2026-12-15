@@ -37,12 +37,30 @@ def extract(path):
     sys.stdout.write("\n".join(outputs))
 
 
+EXTRA_PREFIXES = (
+    "span_counts ",
+    "histogram_drops ",
+    "shard_started ",
+    "pending_records ",
+    "thread_shards ",
+    "snapshots ",
+    "async_context_mismatches",
+)
+
+
 def parse_rows(path):
     phases = {}
     frames = {}
     header = {}
+    verify = []
+    extras = []
     for line in open(path, encoding="utf-8").read().splitlines():
-        if line.startswith("phase="):
+        if line.startswith("verify "):
+            fields = dict(item.split("=", 1) for item in line.split() if "=" in item)
+            verify.append(fields)
+        elif line.startswith(EXTRA_PREFIXES):
+            extras.append(line)
+        elif line.startswith("phase="):
             fields = dict(item.split("=", 1) for item in line.split() if "=" in item)
             phases[fields["phase"]] = fields
         elif line.startswith("frame_series="):
@@ -51,6 +69,8 @@ def parse_rows(path):
         elif line.startswith(("runtime=", "unity=", "rss_source=")):
             key, value = line.split("=", 1)
             header.setdefault(key, value)
+    header["_verify"] = verify
+    header["_extras"] = extras
     return header, phases, frames
 
 
@@ -67,6 +87,32 @@ def cell(values):
     return "{:g} (±{:.0f}%)".format(median, spread / 2.0)
 
 
+def print_verification(runs):
+    checks = [run[0]["_verify"] for run in runs]
+    if not any(checks):
+        return
+    print("Verification (record counts and contents checked after each phase):")
+    print()
+    for index, rows in enumerate(checks, start=1):
+        bad = [row["name"] for row in rows if row.get("ok") != "1"]
+        print("- run {}: {} checks, {} failed{}".format(
+            index, len(rows), len(bad), (": " + ", ".join(bad)) if bad else ""))
+    print()
+
+
+def print_extras(runs):
+    extras = runs[-1][0]["_extras"]
+    if not extras:
+        return
+    print("Rows from the last run (shard use, drops, counts):")
+    print()
+    print("```")
+    for line in extras:
+        print(line)
+    print("```")
+    print()
+
+
 def summarize(label, paths):
     runs = [parse_rows(path) for path in paths]
     header = runs[0][0]
@@ -77,6 +123,7 @@ def summarize(label, paths):
     print()
     print("Each cell is the median over the runs, with half of (max - min) / median as the spread.")
     print()
+    print_verification(runs)
     names = []
     for _, phases, _ in runs:
         for name in phases:
@@ -101,6 +148,7 @@ def summarize(label, paths):
             cells = [cell([run[2].get(name, {}).get(key) for run in runs]) for key, _ in FRAME_KEYS]
             print("| {} | {} |".format(name, " | ".join(cells)))
         print()
+    print_extras(runs)
 
 
 def main():

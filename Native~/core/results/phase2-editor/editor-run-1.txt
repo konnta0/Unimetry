@@ -1,0 +1,382 @@
+runtime=Mono
+unity=2021.3.12f1
+scenarios=metrics,spans,sampling,ambient,async,frames,threads,shards,snapshot,logs
+native_shards=8
+spans_per_frame=100
+thread_counts=1,2,4,8
+phase=p2_counter_prereg_native ns=40 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=517619712 rss_after=517619712 rss_peak=518062080 mono_used_delta=0
+verify name=p2_counter_prereg_native expected=400064 actual=400064 ok=1
+phase=p2_updown_prereg_native ns=37 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=526139392 rss_after=526139392 rss_peak=526139392 mono_used_delta=0
+verify name=p2_updown_prereg_native expected=400064 actual=400064 ok=1
+phase=p2_gauge_prereg_native ns=38 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=534691840 rss_after=534691840 rss_peak=534691840 mono_used_delta=0
+verify name=p2_gauge_prereg_native_last_value expected=192 actual=192 ok=1
+phase=p2_histogram_prereg_native ns=43 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=543260672 rss_after=543260672 rss_peak=543260672 mono_used_delta=0
+verify name=p2_histogram_prereg_native_count expected=400064 actual=400064 ok=1
+verify name=p2_histogram_prereg_native_bucket expected=400064 actual=400064 ok=1
+verify name=p2_histogram_prereg_native_bucket_total expected=400064 actual=400064 ok=1
+verify name=p2_histogram_prereg_native_sum expected=17002720 actual=17002720 ok=1
+phase=p2_counter_attrs0_dynamic_native ns=193 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=551813120 rss_after=551780352 rss_peak=551813120 mono_used_delta=0
+verify name=p2_counter_attrs0_dynamic_native expected=400064 actual=400064 ok=1
+phase=p2_counter_attrs5_dynamic_native ns=1227 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=556285952 rss_after=556285952 rss_peak=556285952 mono_used_delta=0
+verify name=p2_counter_attrs5_dynamic_native expected=400064 actual=400064 ok=1
+phase=p2_counter_attrs20_dynamic_native ns=4775 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=560300032 rss_after=548012032 rss_peak=560300032 mono_used_delta=0
+verify name=p2_counter_attrs20_dynamic_native expected=400064 actual=400064 ok=1
+phase=p2_counter_attrs5_adapter_native ns=2524 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=556482560 rss_after=454787072 rss_peak=560300032 mono_used_delta=0
+verify name=p2_counter_attrs5_adapter_native expected=400064 actual=400064 ok=1
+phase=p2_counter_attrs1_rotating16_native ns=534 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=459390976 rss_after=459390976 rss_peak=560300032 mono_used_delta=0
+verify name=p2_counter_attrs1_rotating16_native expected=400064 actual=400064 ok=1
+phase=p2_counter_attrs1_fresh_string_native ns=865 iterations=50000 gc_alloc_count=150000 gc_alloc_bytes=6175000 gc_alloc_marker_ns=3248983 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=4 gc1=4 gc2=4 gc_pause_ns=2967374 gc_collect_samples=4 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=467943424 rss_after=468140032 rss_peak=560300032 mono_used_delta=888832
+verify name=p2_counter_attrs1_fresh_string_native expected=100064 actual=100064 ok=1
+phase=p2_counter_attrs0_csharp ns=405 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=476889088 rss_after=476889088 rss_peak=560300032 mono_used_delta=0
+phase=p2_counter_attrs5_csharp ns=2019 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=485818368 rss_after=485523456 rss_peak=560300032 mono_used_delta=0
+phase=p2_counter_attrs20_csharp ns=14576 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=40 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=489897984 rss_after=131137536 rss_peak=560300032 mono_used_delta=0
+phase=p2_span_explicit_native ns=144 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=148340736 rss_after=150470656 rss_peak=560300032 mono_used_delta=0
+phase=p2_span_explicit_nested4_native ns=213 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=159072256 rss_after=159088640 rss_peak=560300032 mono_used_delta=0
+phase=p2_span_explicit_baggage5_native ns=131 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=168542208 rss_after=168542208 rss_peak=560300032 mono_used_delta=0
+phase=p2_span_explicit_baggage8_native ns=209 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=177160192 rss_after=177160192 rss_peak=560300032 mono_used_delta=0
+verify name=span_explicit_started_equals_ended expected=800448 actual=800448 ok=1
+verify name=span_explicit_none_live expected=0 actual=0 ok=1
+verify name=span_explicit_popped_plus_dropped_equals_ended expected=800448 actual=800448 ok=1
+verify name=span_explicit_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=span_explicit started=800448 unsampled=0 popped=800448 dropped_queue=0 dropped_full=0
+phase=p2_span_unsampled_native ns=79 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=186941440 rss_after=186941440 rss_peak=560300032 mono_used_delta=0
+phase=p2_span_unsampled_ambient_native ns=2348 iterations=20000 gc_alloc_count=140000 gc_alloc_bytes=10240000 gc_alloc_marker_ns=2951731 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=5 gc1=5 gc2=5 gc_pause_ns=3798790 gc_collect_samples=8 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=201375744 rss_after=211664896 rss_peak=560300032 mono_used_delta=876544
+phase=p2_span_unsampled_child_native ns=69 iterations=200000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=225607680 rss_after=225607680 rss_peak=560300032 mono_used_delta=0
+verify name=span_unsampled_started_equals_ended expected=0 actual=0 ok=1
+verify name=span_unsampled_none_live expected=0 actual=0 ok=1
+verify name=span_unsampled_popped_plus_dropped_equals_ended expected=0 actual=0 ok=1
+verify name=span_unsampled_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=span_unsampled started=0 unsampled=840192 popped=0 dropped_queue=0 dropped_full=0
+phase=p2_span_ambient_id_native ns=2067 iterations=20000 gc_alloc_count=140000 gc_alloc_bytes=10240000 gc_alloc_marker_ns=2863530 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=5 gc1=5 gc2=5 gc_pause_ns=2847417 gc_collect_samples=6 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=238665728 rss_after=238125056 rss_peak=560300032 mono_used_delta=1384448
+phase=p2_span_ambient_string_native ns=2309 iterations=20000 gc_alloc_count=140000 gc_alloc_bytes=10240144 gc_alloc_marker_ns=2926706 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=5 gc1=5 gc2=5 gc_pause_ns=2559043 gc_collect_samples=9 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=247300096 rss_after=247676928 rss_peak=560300032 mono_used_delta=598016
+phase=p2_span_ambient_nested4_native ns=2112 iterations=20000 gc_alloc_count=140000 gc_alloc_bytes=10240000 gc_alloc_marker_ns=3096091 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=6 gc1=6 gc2=6 gc_pause_ns=3350211 gc_collect_samples=12 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=256311296 rss_after=256016384 rss_peak=560300032 mono_used_delta=-593920
+verify name=span_ambient_started_equals_ended expected=120384 actual=120384 ok=1
+verify name=span_ambient_none_live expected=0 actual=0 ok=1
+verify name=span_ambient_popped_plus_dropped_equals_ended expected=120384 actual=120384 ok=1
+verify name=span_ambient_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=span_ambient started=120384 unsampled=0 popped=120384 dropped_queue=0 dropped_full=0
+phase=p2_span_csharp_recorder_discard ns=15819 iterations=500 gc_alloc_count=24500 gc_alloc_bytes=1148000 gc_alloc_marker_ns=481467 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=711083 gc_collect_samples=1 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=269369344 rss_after=269451264 rss_peak=560300032 mono_used_delta=-204800
+phase=p2_span_csharp_no_recorder ns=19399 iterations=500 gc_alloc_count=22000 gc_alloc_bytes=992000 gc_alloc_marker_ns=438580 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=278052864 rss_after=278052864 rss_peak=560300032 mono_used_delta=647168
+phase=p2_span_pair_async_yield_native ns=11461 iterations=1000 gc_alloc_count=-1 gc_alloc_bytes=1431420 gc_alloc_marker_ns=6708 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=290488320 rss_after=290799616 rss_peak=560300032 mono_used_delta=-135168
+verify name=span_async_started_equals_ended expected=4800 actual=4800 ok=1
+verify name=span_async_none_live expected=0 actual=0 ok=1
+verify name=span_async_popped_plus_dropped_equals_ended expected=4800 actual=4800 ok=1
+verify name=span_async_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=span_async started=4800 unsampled=0 popped=4800 dropped_queue=0 dropped_full=0
+async_context_mismatches_native=0
+phase=p2_threads1_counter_same_native ns=23 iterations=2000000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=1416 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=300138496 rss_after=300138496 rss_peak=560300032 mono_used_delta=0
+thread_shards name=p2_threads1_counter_same_native shards=5 distinct=1
+pending_records name=p2_threads1_counter_same_native counts=0,0,2000000,2000000,2000000,2000000,0,0 min=0 max=2000000 shards_used=4
+verify name=p2_threads1_counter_same_native expected=8000000 actual=8000000 ok=1
+phase=p2_threads1_counter_different_native ns=24 iterations=2000000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=416 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=310247424 rss_after=310231040 rss_peak=560300032 mono_used_delta=0
+verify name=p2_threads1_counter_different_native expected=8000000 actual=8000000 ok=1
+phase=p2_threads1_histogram_same_native ns=26 iterations=500000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=1417 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=318783488 rss_after=318783488 rss_peak=560300032 mono_used_delta=0
+histogram_drops name=p2_threads1_histogram_same_native drops=0
+verify name=p2_threads1_histogram_same_native expected=2000000 actual=2000000 ok=1
+phase=p2_threads1_span_native ns=184 iterations=200000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=1500 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=329433088 rss_after=331431936 rss_peak=560300032 mono_used_delta=0
+verify name=p2_threads1_span_native_started_equals_ended expected=800000 actual=800000 ok=1
+verify name=p2_threads1_span_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads1_span_native_popped_plus_dropped_equals_ended expected=800000 actual=800000 ok=1
+verify name=p2_threads1_span_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads1_span_native started=800000 unsampled=0 popped=800000 dropped_queue=0 dropped_full=0
+shard_started name=p2_threads1_span_native counts=200000,200000,0,0,0,0,200000,200000 min=0 max=200000 shards_used=4
+phase=p2_threads1_span_unsampled_native ns=74 iterations=400000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=1417 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=341999616 rss_after=341999616 rss_peak=560300032 mono_used_delta=4096
+verify name=p2_threads1_span_unsampled_native_started_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads1_span_unsampled_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads1_span_unsampled_native_popped_plus_dropped_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads1_span_unsampled_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads1_span_unsampled_native started=0 unsampled=1600000 popped=0 dropped_queue=0 dropped_full=0
+phase=p2_threads1_span_cross_end_native ns=166 iterations=200000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=333 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=350699520 rss_after=350699520 rss_peak=560300032 mono_used_delta=4096
+verify name=p2_threads1_span_cross_end_native_started_equals_ended expected=800000 actual=800000 ok=1
+verify name=p2_threads1_span_cross_end_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads1_span_cross_end_native_popped_plus_dropped_equals_ended expected=800000 actual=800000 ok=1
+verify name=p2_threads1_span_cross_end_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads1_span_cross_end_native started=800000 unsampled=0 popped=800000 dropped_queue=0 dropped_full=0
+phase=p2_threads1_span_handoff_queue_only ns=21 iterations=200000 gc_alloc_count=-1 gc_alloc_bytes=1136 gc_alloc_marker_ns=1541 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=359219200 rss_after=359219200 rss_peak=560300032 mono_used_delta=4096
+phase=p2_threads1_counter_during_snapshot_native ns=24 iterations=2000000 gc_alloc_count=-1 gc_alloc_bytes=1992 gc_alloc_marker_ns=1585 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=367804416 rss_after=367804416 rss_peak=560300032 mono_used_delta=0
+snapshots name=p2_threads1_counter_during_snapshot_native count=149
+verify name=p2_threads1_counter_during_snapshot_native expected=8000000 actual=8000000 ok=1
+phase=p2_threads2_counter_same_native ns=12 iterations=4000000 gc_alloc_count=-1 gc_alloc_bytes=2144 gc_alloc_marker_ns=585 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=376356864 rss_after=376356864 rss_peak=560300032 mono_used_delta=0
+thread_shards name=p2_threads2_counter_same_native shards=0,1 distinct=2
+pending_records name=p2_threads2_counter_same_native counts=2000000,2000000,2000000,2000000,2000000,2000000,2000000,2000000 min=2000000 max=2000000 shards_used=8
+verify name=p2_threads2_counter_same_native expected=16000000 actual=16000000 ok=1
+phase=p2_threads2_counter_different_native ns=12 iterations=4000000 gc_alloc_count=-1 gc_alloc_bytes=2144 gc_alloc_marker_ns=1459 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=384909312 rss_after=384909312 rss_peak=560300032 mono_used_delta=12288
+verify name=p2_threads2_counter_different_native expected=16000000 actual=16000000 ok=1
+phase=p2_threads2_histogram_same_native ns=13 iterations=1000000 gc_alloc_count=-1 gc_alloc_bytes=2144 gc_alloc_marker_ns=625 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=393445376 rss_after=393445376 rss_peak=560300032 mono_used_delta=4096
+histogram_drops name=p2_threads2_histogram_same_native drops=0
+verify name=p2_threads2_histogram_same_native expected=4000000 actual=4000000 ok=1
+phase=p2_threads2_span_native ns=75 iterations=400000 gc_alloc_count=-1 gc_alloc_bytes=2144 gc_alloc_marker_ns=1334 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=406011904 rss_after=409944064 rss_peak=560300032 mono_used_delta=0
+verify name=p2_threads2_span_native_started_equals_ended expected=1600000 actual=1600000 ok=1
+verify name=p2_threads2_span_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads2_span_native_popped_plus_dropped_equals_ended expected=1600000 actual=1600000 ok=1
+verify name=p2_threads2_span_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads2_span_native started=1600000 unsampled=0 popped=1372546 dropped_queue=227454 dropped_full=0
+shard_started name=p2_threads2_span_native counts=200000,200000,200000,200000,200000,200000,200000,200000 min=200000 max=200000 shards_used=8
+phase=p2_threads2_span_unsampled_native ns=38 iterations=800000 gc_alloc_count=-1 gc_alloc_bytes=2144 gc_alloc_marker_ns=1417 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=418545664 rss_after=418562048 rss_peak=560300032 mono_used_delta=0
+verify name=p2_threads2_span_unsampled_native_started_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads2_span_unsampled_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads2_span_unsampled_native_popped_plus_dropped_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads2_span_unsampled_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads2_span_unsampled_native started=0 unsampled=3200000 popped=0 dropped_queue=0 dropped_full=0
+phase=p2_threads2_span_cross_end_native ns=176 iterations=400000 gc_alloc_count=-1 gc_alloc_bytes=3624 gc_alloc_marker_ns=915 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=427393024 rss_after=427491328 rss_peak=560300032 mono_used_delta=8192
+verify name=p2_threads2_span_cross_end_native_started_equals_ended expected=1600000 actual=1600000 ok=1
+verify name=p2_threads2_span_cross_end_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads2_span_cross_end_native_popped_plus_dropped_equals_ended expected=1600000 actual=1600000 ok=1
+verify name=p2_threads2_span_cross_end_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads2_span_cross_end_native started=1600000 unsampled=0 popped=1600000 dropped_queue=0 dropped_full=0
+phase=p2_threads2_span_handoff_queue_only ns=23 iterations=400000 gc_alloc_count=-1 gc_alloc_bytes=2144 gc_alloc_marker_ns=3166 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=436060160 rss_after=436092928 rss_peak=560300032 mono_used_delta=0
+phase=p2_threads2_counter_during_snapshot_native ns=13 iterations=4000000 gc_alloc_count=-1 gc_alloc_bytes=3000 gc_alloc_marker_ns=5044 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=444645376 rss_after=444710912 rss_peak=560300032 mono_used_delta=0
+snapshots name=p2_threads2_counter_during_snapshot_native count=162
+verify name=p2_threads2_counter_during_snapshot_native expected=16000000 actual=16000000 ok=1
+phase=p2_threads4_counter_same_native ns=7 iterations=8000000 gc_alloc_count=-1 gc_alloc_bytes=4128 gc_alloc_marker_ns=1874 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=453263360 rss_after=453279744 rss_peak=560300032 mono_used_delta=0
+thread_shards name=p2_threads4_counter_same_native shards=6,7,0,1 distinct=4
+pending_records name=p2_threads4_counter_same_native counts=4000000,4000000,4000000,4000000,4000000,4000000,4000000,4000000 min=4000000 max=4000000 shards_used=8
+verify name=p2_threads4_counter_same_native expected=32000000 actual=32000000 ok=1
+phase=p2_threads4_counter_different_native ns=6 iterations=8000000 gc_alloc_count=-1 gc_alloc_bytes=4128 gc_alloc_marker_ns=1084 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=461914112 rss_after=461930496 rss_peak=560300032 mono_used_delta=0
+verify name=p2_threads4_counter_different_native expected=32000000 actual=32000000 ok=1
+phase=p2_threads4_histogram_same_native ns=7 iterations=2000000 gc_alloc_count=-1 gc_alloc_bytes=4128 gc_alloc_marker_ns=3206 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=470515712 rss_after=470532096 rss_peak=560300032 mono_used_delta=8192
+histogram_drops name=p2_threads4_histogram_same_native drops=0
+verify name=p2_threads4_histogram_same_native expected=8000000 actual=8000000 ok=1
+phase=p2_threads4_span_native ns=44 iterations=800000 gc_alloc_count=-1 gc_alloc_bytes=4128 gc_alloc_marker_ns=1541 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=479199232 rss_after=479232000 rss_peak=560300032 mono_used_delta=4096
+verify name=p2_threads4_span_native_started_equals_ended expected=3200000 actual=3200000 ok=1
+verify name=p2_threads4_span_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads4_span_native_popped_plus_dropped_equals_ended expected=3200000 actual=3200000 ok=1
+verify name=p2_threads4_span_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads4_span_native started=3200000 unsampled=0 popped=1141316 dropped_queue=2058684 dropped_full=0
+shard_started name=p2_threads4_span_native counts=400000,400000,400000,400000,400000,400000,400000,400000 min=400000 max=400000 shards_used=8
+phase=p2_threads4_span_unsampled_native ns=20 iterations=1600000 gc_alloc_count=-1 gc_alloc_bytes=4128 gc_alloc_marker_ns=1916 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=487800832 rss_after=487849984 rss_peak=560300032 mono_used_delta=8192
+verify name=p2_threads4_span_unsampled_native_started_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads4_span_unsampled_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads4_span_unsampled_native_popped_plus_dropped_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads4_span_unsampled_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads4_span_unsampled_native started=0 unsampled=6400000 popped=0 dropped_queue=0 dropped_full=0
+phase=p2_threads4_span_cross_end_native ns=161 iterations=800000 gc_alloc_count=-1 gc_alloc_bytes=34152 gc_alloc_marker_ns=1833 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=496435200 rss_after=496582656 rss_peak=560300032 mono_used_delta=40960
+verify name=p2_threads4_span_cross_end_native_started_equals_ended expected=3200000 actual=3200000 ok=1
+verify name=p2_threads4_span_cross_end_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads4_span_cross_end_native_popped_plus_dropped_equals_ended expected=3200000 actual=3200000 ok=1
+verify name=p2_threads4_span_cross_end_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads4_span_cross_end_native started=3200000 unsampled=0 popped=3198129 dropped_queue=1871 dropped_full=0
+phase=p2_threads4_span_handoff_queue_only ns=28 iterations=800000 gc_alloc_count=-1 gc_alloc_bytes=11184 gc_alloc_marker_ns=1915 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=505200640 rss_after=505249792 rss_peak=560300032 mono_used_delta=16384
+phase=p2_threads4_counter_during_snapshot_native ns=7 iterations=8000000 gc_alloc_count=-1 gc_alloc_bytes=4984 gc_alloc_marker_ns=3457 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=513851392 rss_after=513900544 rss_peak=560300032 mono_used_delta=8192
+snapshots name=p2_threads4_counter_during_snapshot_native count=197
+verify name=p2_threads4_counter_during_snapshot_native expected=32000000 actual=32000000 ok=1
+phase=p2_threads8_counter_same_native ns=4 iterations=16000000 gc_alloc_count=-1 gc_alloc_bytes=8096 gc_alloc_marker_ns=3123 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=522338304 rss_after=522354688 rss_peak=560300032 mono_used_delta=12288
+thread_shards name=p2_threads8_counter_same_native shards=2,3,4,5,6,7,0,1 distinct=8
+pending_records name=p2_threads8_counter_same_native counts=8000000,8000000,8000000,8000000,8000000,8000000,8000000,8000000 min=8000000 max=8000000 shards_used=8
+verify name=p2_threads8_counter_same_native expected=64000000 actual=64000000 ok=1
+phase=p2_threads8_counter_different_native ns=4 iterations=16000000 gc_alloc_count=-1 gc_alloc_bytes=8096 gc_alloc_marker_ns=1916 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=531021824 rss_after=531103744 rss_peak=560300032 mono_used_delta=8192
+verify name=p2_threads8_counter_different_native expected=64000000 actual=64000000 ok=1
+phase=p2_threads8_histogram_same_native ns=25 iterations=4000000 gc_alloc_count=-1 gc_alloc_bytes=8096 gc_alloc_marker_ns=7207 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=495517696 rss_after=495534080 rss_peak=560300032 mono_used_delta=20480
+histogram_drops name=p2_threads8_histogram_same_native drops=0
+verify name=p2_threads8_histogram_same_native expected=16000000 actual=16000000 ok=1
+phase=p2_threads8_span_native ns=42 iterations=1600000 gc_alloc_count=-1 gc_alloc_bytes=8096 gc_alloc_marker_ns=3212 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=249217024 rss_after=215138304 rss_peak=560300032 mono_used_delta=8192
+verify name=p2_threads8_span_native_started_equals_ended expected=6400000 actual=6400000 ok=1
+verify name=p2_threads8_span_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads8_span_native_popped_plus_dropped_equals_ended expected=6400000 actual=6400000 ok=1
+verify name=p2_threads8_span_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads8_span_native started=6400000 unsampled=0 popped=1348377 dropped_queue=5051623 dropped_full=0
+shard_started name=p2_threads8_span_native counts=800000,800000,800000,800000,800000,800000,800000,800000 min=800000 max=800000 shards_used=8
+phase=p2_threads8_span_unsampled_native ns=20 iterations=3200000 gc_alloc_count=-1 gc_alloc_bytes=8096 gc_alloc_marker_ns=5501 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=223576064 rss_after=223657984 rss_peak=560300032 mono_used_delta=8192
+verify name=p2_threads8_span_unsampled_native_started_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads8_span_unsampled_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads8_span_unsampled_native_popped_plus_dropped_equals_ended expected=0 actual=0 ok=1
+verify name=p2_threads8_span_unsampled_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads8_span_unsampled_native started=0 unsampled=12800000 popped=0 dropped_queue=0 dropped_full=0
+phase=p2_threads8_span_cross_end_native ns=149 iterations=1600000 gc_alloc_count=-1 gc_alloc_bytes=8096 gc_alloc_marker_ns=3876 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=232882176 rss_after=232898560 rss_peak=560300032 mono_used_delta=8192
+verify name=p2_threads8_span_cross_end_native_started_equals_ended expected=6400000 actual=6400000 ok=1
+verify name=p2_threads8_span_cross_end_native_none_live expected=0 actual=0 ok=1
+verify name=p2_threads8_span_cross_end_native_popped_plus_dropped_equals_ended expected=6400000 actual=6400000 ok=1
+verify name=p2_threads8_span_cross_end_native_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=p2_threads8_span_cross_end_native started=6400000 unsampled=0 popped=6375736 dropped_queue=24264 dropped_full=0
+phase=p2_threads8_span_handoff_queue_only ns=45 iterations=1600000 gc_alloc_count=-1 gc_alloc_bytes=12648 gc_alloc_marker_ns=3042 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=241532928 rss_after=241532928 rss_peak=560300032 mono_used_delta=16384
+phase=p2_threads8_counter_during_snapshot_native ns=5 iterations=16000000 gc_alloc_count=-1 gc_alloc_bytes=8952 gc_alloc_marker_ns=2834 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=224624640 rss_after=168394752 rss_peak=560300032 mono_used_delta=8192
+snapshots name=p2_threads8_counter_during_snapshot_native count=251
+verify name=p2_threads8_counter_during_snapshot_native expected=64000000 actual=64000000 ok=1
+frame_series=frames_native2_explicit frames=1800 work_p50_us=12 work_p95_us=37 work_p99_us=402 work_max_us=26421 work_over_16667us=2 interval_p50_us=16666 interval_p99_us=16717 interval_max_us=26422 interval_over_20000us=2 gc0=0 rss_start=170328064 rss_end=117899264 rust_live_start=18596388 rust_live_end=18596388 mono_used_start=13234176 mono_used_end=13234176
+frame_slow name=frames_native2_explicit over_100us=41 first=51:181,475:686,494:149,495:244,504:363,529:329,542:190,546:906,588:26421,591:2131,592:426,593:582,600:721,611:402,613:255,619:782,622:259,623:356,1099:286,1100:113,1101:121,1103:277,1105:403,1108:124,1110:312,1212:23511,1213:5149,1214:4298,1215:1914,1216:119,1221:1045,1242:887,1276:1781,1279:2058,1294:275,1733:207,1736:117,1744:166,1745:135,1760:717
+frame_trend name=frames_native2_explicit t_s=0 rss=170328064 rust_live=18596388 mono_used=13234176 gc0=304
+frame_trend name=frames_native2_explicit t_s=5 rss=138592256 rust_live=18596388 mono_used=13234176 gc0=304
+frame_trend name=frames_native2_explicit t_s=10 rss=115523584 rust_live=18596388 mono_used=13234176 gc0=304
+frame_trend name=frames_native2_explicit t_s=15 rss=115916800 rust_live=18596388 mono_used=13234176 gc0=304
+frame_trend name=frames_native2_explicit t_s=20 rss=116654080 rust_live=18596388 mono_used=13234176 gc0=304
+frame_trend name=frames_native2_explicit t_s=25 rss=118620160 rust_live=18596388 mono_used=13234176 gc0=304
+frame_trend name=frames_native2_explicit t_s=30 rss=117899264 rust_live=18596388 mono_used=13234176 gc0=304
+frame_series=frames_native2_ambient frames=1800 work_p50_us=216 work_p95_us=1109 work_p99_us=2872 work_max_us=54333 work_over_16667us=3 interval_p50_us=16666 interval_p99_us=16771 interval_max_us=54333 interval_over_20000us=3 gc0=50 rss_start=140099584 rss_end=132415488 rust_live_start=18596388 rust_live_end=18596388 mono_used_start=13250560 mono_used_end=13787136
+frame_slow name=frames_native2_ambient over_100us=1800 first=0:197,1:246,2:227,3:218,4:218,5:211,6:230,7:213,8:225,9:238,10:218,11:236,12:214,13:217,14:231,15:220,16:215,17:213,18:216,19:225,20:254,21:252,22:221,23:208,24:207,25:217,26:288,27:305,28:11008,29:5273,30:488,31:1142,32:393,33:1427,34:257,35:240,36:232,37:236,38:748,39:219
+frame_trend name=frames_native2_ambient t_s=0 rss=140099584 rust_live=18596388 mono_used=13250560 gc0=305
+frame_trend name=frames_native2_ambient t_s=5 rss=141557760 rust_live=18596388 mono_used=13348864 gc0=313
+frame_trend name=frames_native2_ambient t_s=10 rss=131022848 rust_live=18596388 mono_used=15237120 gc0=320
+frame_trend name=frames_native2_ambient t_s=15 rss=140640256 rust_live=18596388 mono_used=13643776 gc0=329
+frame_trend name=frames_native2_ambient t_s=20 rss=126861312 rust_live=18596388 mono_used=13406208 gc0=338
+frame_trend name=frames_native2_ambient t_s=25 rss=132546560 rust_live=18596388 mono_used=14196736 gc0=346
+frame_trend name=frames_native2_ambient t_s=30 rss=132415488 rust_live=18596388 mono_used=13787136 gc0=355
+verify name=frames_started_equals_ended expected=366000 actual=366000 ok=1
+verify name=frames_none_live expected=0 actual=0 ok=1
+verify name=frames_popped_plus_dropped_equals_ended expected=366000 actual=366000 ok=1
+verify name=frames_no_invalid_end expected=0 actual=0 ok=1
+span_counts name=frames started=366000 unsampled=0 popped=366000 dropped_queue=0 dropped_full=0
+phase=p2_log_utf16_ascii16_native ns=186 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=176750592 rss_after=176750592 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf16_ascii16_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii16_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf16_ascii16_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii16_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf8_ascii16_native ns=658 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=185630720 rss_after=185630720 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf8_ascii16_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_ascii16_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf8_ascii16_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_ascii16_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf16_ascii128_native ns=319 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=194166784 rss_after=194166784 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf16_ascii128_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii128_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf16_ascii128_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii128_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf8_ascii128_native ns=776 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=202506240 rss_after=202506240 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf8_ascii128_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_ascii128_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf8_ascii128_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_ascii128_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf16_ascii512_native ns=169 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=211025920 rss_after=210976768 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf16_ascii512_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii512_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf16_ascii512_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii512_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf8_ascii512_native ns=939 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=219512832 rss_after=219496448 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf8_ascii512_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_ascii512_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf8_ascii512_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_ascii512_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf16_jp128_native ns=632 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=227999744 rss_after=227999744 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf16_jp128_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_jp128_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf16_jp128_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_jp128_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf8_jp128_native ns=1658 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=236584960 rss_after=236568576 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf8_jp128_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_jp128_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf8_jp128_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf8_jp128_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf16_ascii128_clock_native ns=112 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=245301248 rss_after=245301248 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf16_ascii128_clock_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii128_clock_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf16_ascii128_clock_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii128_clock_native_content expected=1 actual=1 ok=1
+phase=p2_log_utf16_ascii128_context_native ns=100 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=253853696 rss_after=253853696 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_utf16_ascii128_context_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii128_context_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_utf16_ascii128_context_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_utf16_ascii128_context_native_content expected=1 actual=1 ok=1
+phase=p2_log_forwarder_ascii128_native ns=322 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=263077888 rss_after=263061504 rss_peak=560300032 mono_used_delta=0
+verify name=p2_log_forwarder_ascii128_native_emitted expected=20064 actual=20064 ok=1
+verify name=p2_log_forwarder_ascii128_native_dropped expected=0 actual=0 ok=1
+verify name=p2_log_forwarder_ascii128_native_popped expected=20064 actual=20064 ok=1
+verify name=p2_log_forwarder_ascii128_native_content expected=1 actual=1 ok=1
+phase=p2_log_noop_writer_csharp ns=6 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=271728640 rss_after=271728640 rss_peak=560300032 mono_used_delta=0
+phase=p2_log_emit_pop_ascii128_native ns=232 iterations=10000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=280330240 rss_after=280330240 rss_peak=560300032 mono_used_delta=0
+verify_failures=0
+
+
+runtime=Mono
+unity=2021.3.12f1
+gc_alloc_count_source=ProfilerRecorder:GC.Alloc
+gc_alloc_bytes_source=ProfilerCounter:GC Allocated In Frame
+gc_pause_source=ProfilerRecorder:GC.Collect
+rust_source=libunimetry_core
+rss_source=mach_task_basic
+mono_used_source=Profiler.GetMonoUsedSizeLong
+long_run_s=15
+unavailable=-1
+phase=meter_array ns=19000 iterations=1 gc_alloc_count=1 gc_alloc_bytes=262176 gc_alloc_marker_ns=2084 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=318128128 rss_after=318390272 rss_peak=560300032 mono_used_delta=266240
+phase=native_nop ns=32 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=327450624 rss_after=327434240 rss_peak=560300032 mono_used_delta=0
+phase=native_counter ns=37 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=335986688 rss_after=335953920 rss_peak=560300032 mono_used_delta=0
+phase=native_span ns=102 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=344489984 rss_after=341786624 rss_peak=560300032 mono_used_delta=0
+phase=csharp_counter ns=432 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=350191616 rss_after=350060544 rss_peak=560300032 mono_used_delta=0
+phase=csharp_span ns=14998 iterations=1000 gc_alloc_count=44000 gc_alloc_bytes=1984000 gc_alloc_marker_ns=933486 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=670625 gc_collect_samples=1 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=358252544 rss_after=358776832 rss_peak=560300032 mono_used_delta=-212992
+trend name=native_counter_span t_s=0 ops=0 rss=358596608 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=1 ops=5709546 rss=309346304 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=2 ops=11587043 rss=198164480 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=3 ops=17329902 rss=196919296 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=4 ops=23411495 rss=190595072 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=5 ops=29407755 rss=185729024 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=6 ops=35379154 rss=185532416 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=7 ops=41436918 rss=185434112 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=8 ops=47427278 rss=185122816 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=9 ops=53506538 rss=184926208 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13307904 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=10 ops=56584358 rss=118996992 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=11 ops=62505499 rss=114720768 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=12 ops=68086000 rss=113967104 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=13 ops=73900403 rss=114688000 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=14 ops=79982719 rss=114638848 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=native_counter_span t_s=15 ops=85961092 rss=114638848 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend_stop name=native_counter_span reason_code=0 reason=completed t_s=15 ops=85961092 sink=0
+trend name=csharp_counter t_s=0 ops=0 rss=115523584 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=1 ops=2138844 rss=117456896 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=2 ops=4291156 rss=117424128 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=3 ops=6435161 rss=117391360 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=4 ops=8600218 rss=117243904 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=5 ops=10197878 rss=117407744 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=6 ops=12042177 rss=116228096 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=7 ops=14057101 rss=115605504 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=8 ops=16075155 rss=114933760 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=9 ops=18212500 rss=114917376 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=10 ops=20383431 rss=114638848 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=11 ops=22550197 rss=114638848 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=12 ops=24711911 rss=114638848 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=13 ops=26873081 rss=114540544 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=14 ops=29000919 rss=114491392 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend name=csharp_counter t_s=15 ops=31021568 rss=114933760 rss_peak=560300032 rust_live=38920462 rust_alloc_count=402 mono_used=13320192 gc0=359 gc1=359 gc2=359
+trend_stop name=csharp_counter reason_code=0 reason=completed t_s=15 ops=31021568 sink=31021568
+
+
+runtime=Mono
+unity=2021.3.12f1
+scenarios=span_attributes,nested,async,no_recorder,threads,batch_export,frames_60fps
+spans_per_frame=100
+frame_seconds=30
+threads=4
+phase=span_attr0_csharp ns=90542 iterations=500 gc_alloc_count=24500 gc_alloc_bytes=1148000 gc_alloc_marker_ns=1210811 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=148242432 rss_after=152109056 rss_peak=560300032 mono_used_delta=819200
+phase=span_attr0_native ns=156 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=162971648 rss_after=162955264 rss_peak=560300032 mono_used_delta=0
+phase=span_baggage5_csharp ns=20593 iterations=500 gc_alloc_count=28000 gc_alloc_bytes=1402096 gc_alloc_marker_ns=859588 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=8807749 gc_collect_samples=2 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=173522944 rss_after=177733632 rss_peak=560300032 mono_used_delta=-921600
+phase=span_baggage8_csharp ns=20985 iterations=500 gc_alloc_count=29000 gc_alloc_bytes=1542000 gc_alloc_marker_ns=704173 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=861250 gc_collect_samples=1 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=186253312 rss_after=186318848 rss_peak=560300032 mono_used_delta=-24576
+phase=metric_attr0_csharp ns=445 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=195051520 rss_after=195051520 rss_peak=560300032 mono_used_delta=0
+phase=metric_attr5_csharp ns=2103 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=203407360 rss_after=203407360 rss_peak=560300032 mono_used_delta=0
+phase=metric_attr20_csharp ns=15076 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=40 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=212074496 rss_after=153092096 rss_peak=560300032 mono_used_delta=0
+phase=span_flat_csharp ns=13439 iterations=500 gc_alloc_count=24500 gc_alloc_bytes=1148000 gc_alloc_marker_ns=432869 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=163266560 rss_after=163332096 rss_peak=560300032 mono_used_delta=1028096
+phase=span_nested4_csharp ns=11063 iterations=800 gc_alloc_count=26000 gc_alloc_bytes=1332800 gc_alloc_marker_ns=560314 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=679042 gc_collect_samples=1 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=172163072 rss_after=172195840 rss_peak=560300032 mono_used_delta=-245760
+phase=span_nested4_native ns=90 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=180879360 rss_after=180879360 rss_peak=560300032 mono_used_delta=0
+phase=span_pair_sync_csharp ns=24361 iterations=1000 gc_alloc_count=-1 gc_alloc_bytes=3761140 gc_alloc_marker_ns=6163 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=3 gc1=3 gc2=3 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=201048064 rss_after=200835072 rss_peak=560300032 mono_used_delta=-790528
+phase=span_pair_async_yield_csharp ns=43520 iterations=1000 gc_alloc_count=-1 gc_alloc_bytes=4159412 gc_alloc_marker_ns=8372 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=3 gc1=3 gc2=3 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=210370560 rss_after=210485248 rss_peak=560300032 mono_used_delta=-192512
+async_context_mismatches=0
+phase=span_recorder_discard_csharp ns=16182 iterations=500 gc_alloc_count=24500 gc_alloc_bytes=1148000 gc_alloc_marker_ns=466481 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=219398144 rss_after=219430912 rss_peak=560300032 mono_used_delta=729088
+phase=span_no_recorder_csharp ns=12334 iterations=500 gc_alloc_count=22000 gc_alloc_bytes=992144 gc_alloc_marker_ns=501256 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=3577458 gc_collect_samples=2 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=228016128 rss_after=228605952 rss_peak=560300032 mono_used_delta=-1073152
+phase=span_public_api_uninitialized_csharp ns=14393 iterations=500 gc_alloc_count=22000 gc_alloc_bytes=992000 gc_alloc_marker_ns=436208 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=1 gc1=1 gc2=1 gc_pause_ns=842958 gc_collect_samples=1 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=237289472 rss_after=237289472 rss_peak=560300032 mono_used_delta=-557056
+phase=span_public_api_empty_name_csharp ns=28 iterations=100000 gc_alloc_count=0 gc_alloc_bytes=0 gc_alloc_marker_ns=0 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=245841920 rss_after=245841920 rss_peak=560300032 mono_used_delta=0
+phase=threads1_span_csharp ns=17261 iterations=2000 gc_alloc_count=-1 gc_alloc_bytes=4593208 gc_alloc_marker_ns=1208 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=3 gc1=3 gc2=3 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=254984192 rss_after=254590976 rss_peak=560300032 mono_used_delta=-237568
+phase=threads1_counter_csharp_lock ns=411 iterations=100000 gc_alloc_count=-1 gc_alloc_bytes=1080 gc_alloc_marker_ns=1083 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=263323648 rss_after=263323648 rss_peak=560300032 mono_used_delta=0
+phase=threads1_counter_native ns=40 iterations=200000 gc_alloc_count=-1 gc_alloc_bytes=1080 gc_alloc_marker_ns=1459 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=271892480 rss_after=271892480 rss_peak=560300032 mono_used_delta=0
+phase=threads1_span_native ns=107 iterations=100000 gc_alloc_count=-1 gc_alloc_bytes=1080 gc_alloc_marker_ns=417 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=280494080 rss_after=280576000 rss_peak=560300032 mono_used_delta=0
+phase=threads4_span_csharp ns=13423 iterations=8000 gc_alloc_count=-1 gc_alloc_bytes=18372008 gc_alloc_marker_ns=1749 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=11 gc1=11 gc2=11 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=289538048 rss_after=289243136 rss_peak=560300032 mono_used_delta=528384
+phase=threads4_counter_csharp_lock ns=1439 iterations=400000 gc_alloc_count=-1 gc_alloc_bytes=3880 gc_alloc_marker_ns=999 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=297680896 rss_after=297549824 rss_peak=560300032 mono_used_delta=0
+phase=threads4_counter_native ns=11 iterations=800000 gc_alloc_count=-1 gc_alloc_bytes=3880 gc_alloc_marker_ns=2042 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=304824320 rss_after=304840704 rss_peak=560300032 mono_used_delta=0
+phase=threads4_span_native ns=35 iterations=400000 gc_alloc_count=-1 gc_alloc_bytes=3880 gc_alloc_marker_ns=1918 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=0 gc1=0 gc2=0 gc_pause_ns=0 gc_collect_samples=0 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=313688064 rss_after=313720832 rss_peak=560300032 mono_used_delta=0
+phase=export_traces32_csharp ns=7357 iterations=6400 gc_alloc_count=113400 gc_alloc_bytes=13319344 gc_alloc_marker_ns=2192872 gc_alloc_unit=1 gc_alloc_wrapped=0 gc0=7 gc1=7 gc2=7 gc_pause_ns=7206709 gc_collect_samples=8 gc_pause_wrapped=0 rust_alloc_count=0 rust_alloc_bytes=0 rust_dealloc_count=0 rust_dealloc_bytes=0 rss_before=326287360 rss_after=327598080 rss_peak=560300032 mono_used_delta=-196608
+export_traces32_payload_chars=22347
+export_traces32_scope=in-memory OTLP JSON build only; no socket, no disk queue
+frame_series=frames_csharp_span frames=1800 work_p50_us=1530 work_p95_us=3675 work_p99_us=7259 work_max_us=35580 work_over_16667us=4 interval_p50_us=16666 interval_p99_us=16834 interval_max_us=35580 interval_over_20000us=6 gc0=253 rss_start=327925760 rss_end=132104192 rust_live_start=38920446 rust_live_end=38920446 mono_used_start=15044608 mono_used_end=13451264
+frame_slow name=frames_csharp_span over_100us=1800 first=0:1334,1:1443,2:2335,3:1450,4:1381,5:1387,6:1430,7:1382,8:1403,9:2434,10:1496,11:1409,12:1489,13:1441,14:1408,15:1359,16:2553,17:1408,18:1393,19:1347,20:1457,21:1521,22:1433,23:4532,24:1544,25:2793,26:1413,27:1399,28:1407,29:1433,30:1403,31:1413,32:2469,33:1421,34:1418,35:1415,36:1462,37:1595,38:1587,39:2898
+frame_trend name=frames_csharp_span t_s=0 rss=327925760 rust_live=38920446 mono_used=15044608 gc0=457
+frame_trend name=frames_csharp_span t_s=5 rss=153665536 rust_live=38920446 mono_used=14176256 gc0=499
+frame_trend name=frames_csharp_span t_s=10 rss=140279808 rust_live=38920446 mono_used=13819904 gc0=541
+frame_trend name=frames_csharp_span t_s=15 rss=133005312 rust_live=38920446 mono_used=14086144 gc0=583
+frame_trend name=frames_csharp_span t_s=20 rss=134725632 rust_live=38920446 mono_used=13242368 gc0=626
+frame_trend name=frames_csharp_span t_s=25 rss=130924544 rust_live=38920446 mono_used=13385728 gc0=668
+frame_trend name=frames_csharp_span t_s=30 rss=132104192 rust_live=38920446 mono_used=13451264 gc0=710
+frame_series=frames_native_span frames=1800 work_p50_us=11 work_p95_us=25 work_p99_us=129 work_max_us=2024 work_over_16667us=0 interval_p50_us=16666 interval_p99_us=16925 interval_max_us=30922 interval_over_20000us=3 gc0=0 rss_start=135331840 rss_end=116637696 rust_live_start=38920446 rust_live_end=38920446 mono_used_start=13520896 mono_used_end=13520896
+frame_slow name=frames_native_span over_100us=29 first=196:289,199:108,210:988,216:418,233:109,313:621,810:119,811:1322,814:104,818:206,823:270,830:494,831:374,833:141,834:376,835:134,837:102,839:115,840:129,852:255,853:103,1434:186,1440:109,1442:126,1449:128,1450:166,1542:1181,1543:2024,1594:160
+frame_trend name=frames_native_span t_s=0 rss=135331840 rust_live=38920446 mono_used=13520896 gc0=710
+frame_trend name=frames_native_span t_s=5 rss=121667584 rust_live=38920446 mono_used=13520896 gc0=710
+frame_trend name=frames_native_span t_s=10 rss=114442240 rust_live=38920446 mono_used=13520896 gc0=710
+frame_trend name=frames_native_span t_s=15 rss=114720768 rust_live=38920446 mono_used=13520896 gc0=710
+frame_trend name=frames_native_span t_s=20 rss=114180096 rust_live=38920446 mono_used=13520896 gc0=710
+frame_trend name=frames_native_span t_s=25 rss=112705536 rust_live=38920446 mono_used=13520896 gc0=710
+frame_trend name=frames_native_span t_s=30 rss=116637696 rust_live=38920446 mono_used=13520896 gc0=710
+

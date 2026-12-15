@@ -1,4 +1,4 @@
-# Native core proof of concept
+# Native core
 
 This crate is not linked into the Unimetry package. The public C# API still runs entirely on the managed runtime.
 
@@ -6,7 +6,18 @@ This crate is not linked into the Unimetry package. The public C# API still runs
 
 The hot path is a numeric id plus a `double` or a span handle. Names cross the FFI boundary only at registration, as a UTF-8 pointer and length, and Rust copies them before returning. C# does not keep that pointer. Panics are caught at the ABI. `init` and `shutdown` can be called more than once. There is no Rust thread-local call context; the span handle stays on the C# side so async flow is not tied to a native thread.
 
-A span handle owns one slot in a fixed table of 1024. `end` clears a slot only when that handle is still the owner, so an old handle cannot close a newer span. Calls during `shutdown` are rejected.
+Phase 2 (this crate) is feature-equivalent with the managed runtime for metrics, spans, tracing, sampling, baggage, and logs, and it is still not called by the shipping runtime. Layout:
+
+- `src/metrics.rs`: sharded, cache-line padded counters, gauges, and histograms; interned attribute series with the same rules and cardinality limit as the C# `MetricBuffer`.
+- `src/spans.rs`: per-shard preallocated slots and bounded queues. A handle is epoch, shard, slot, and generation, so stale, double, invalid, and pre-restart handles are rejected and slot exhaustion returns an error instead of blocking.
+- `src/sampler.rs`, `src/baggage.rs`, `src/ids.rs`, `src/clock.rs`: sampling (AlwaysOn, AlwaysOff, ratio, ParentBased), baggage, ids, and time.
+- `src/logs.rs`: per-shard bounded log ring with UTF-16 and UTF-8 entry.
+- `src/engine.rs`: one engine per configuration; `src/ffi.rs`: the C ABI (version 2), with `catch_unwind` on every call and no stored C# pointers.
+- `compare/`: a separate crate that measures the OpenTelemetry Rust SDK against this hot path. `examples/contention.rs`: the false-sharing and shard-count study.
+
+The managed side is in `samples~/UnitySample/Assets/NativeCorePoC`: `NativeTelemetry` (typed API), `NativeTraceContext` (ambient and explicit span context, `traceparent`), and the adapters under `Player/`. `Tests/EditMode/NativeCoreEquivalenceTests.cs` compares results with the C# runtime. Phase 1 held a single table of 1024 span slots; that table is gone.
+
+The benchmark record is `BENCHMARKS.md`. Phase 2 results, the SDK decision, targets not met, and known differences from C# are in its Phase 2 section.
 
 OpenTelemetry Rust, tokio, and OTLP are absent so the measurement stays on the FFI and the record path. WebGL is outside this proof.
 

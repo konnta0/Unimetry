@@ -5,27 +5,38 @@
 //! only the byte counters.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+thread_local! {
+    // Const-initialised and without a destructor, so reading them never allocates.
+    static THREAD_ALLOCS: Cell<u64> = const { Cell::new(0) };
+}
 
 static ALLOC_COUNT: AtomicU64 = AtomicU64::new(0);
 static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 static DEALLOC_COUNT: AtomicU64 = AtomicU64::new(0);
 static DEALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn allocation_count() -> u64 {
+pub fn allocation_count() -> u64 {
     ALLOC_COUNT.load(Ordering::Relaxed)
 }
 
-pub(crate) fn allocation_bytes() -> u64 {
+pub fn allocation_bytes() -> u64 {
     ALLOC_BYTES.load(Ordering::Relaxed)
 }
 
-pub(crate) fn deallocation_count() -> u64 {
+pub fn deallocation_count() -> u64 {
     DEALLOC_COUNT.load(Ordering::Relaxed)
 }
 
-pub(crate) fn deallocation_bytes() -> u64 {
+pub fn deallocation_bytes() -> u64 {
     DEALLOC_BYTES.load(Ordering::Relaxed)
+}
+
+/// Allocations made by the calling thread. Tests and the comparison crate use this so other threads do not disturb the count.
+pub fn thread_allocation_count() -> u64 {
+    THREAD_ALLOCS.with(Cell::get)
 }
 
 struct CountingAllocator;
@@ -79,6 +90,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 fn note_alloc(size: usize) {
     ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
     ALLOC_BYTES.fetch_add(size as u64, Ordering::Relaxed);
+    let _ = THREAD_ALLOCS.try_with(|count| count.set(count.get() + 1));
 }
 
 fn note_dealloc(size: usize) {

@@ -27,6 +27,12 @@ namespace Unimetry.NativeCore
         [DllImport(__DllName, EntryPoint = "unimetry_init", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_init();
 
+        /// <summary>
+        ///  Starts the core with a configuration. `config` is read once and not kept.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_init_with_config", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_init_with_config(InitConfigRaw* config);
+
         [DllImport(__DllName, EntryPoint = "unimetry_shutdown", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_shutdown();
 
@@ -34,8 +40,70 @@ namespace Unimetry.NativeCore
         internal static extern uint unimetry_generation();
 
         /// <summary>
-        ///  Registers a counter name and writes a non-zero id.
-        ///  `name` is UTF-8 and is copied before the function returns.
+        ///  Shard of the calling thread, to see how threads spread.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_thread_shard", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint unimetry_thread_shard();
+
+        [DllImport(__DllName, EntryPoint = "unimetry_stats", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_stats(StatsRaw* @out);
+
+        /// <summary>
+        ///  Writes how many spans each shard started. Returns the number of entries written.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_shard_started", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_shard_started(ulong* @out, int capacity);
+
+        /// <summary>
+        ///  Registers an instrument. `kind`: 0 counter, 1 up-down counter, 2 gauge, 3 histogram.
+        ///  `unit` may be null with length 0.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metric_instrument", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metric_instrument(byte* name, int name_len, byte* unit, int unit_len, uint kind, uint* out_instrument);
+
+        /// <summary>
+        ///  Returns the series for an attribute set, creating it when it is new.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metric_series", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metric_series(uint instrument, AttrRaw* attributes, int attribute_count, uint* out_series);
+
+        /// <summary>
+        ///  Records a value into a series. The series kind decides how the value is used.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metric_record", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metric_record(uint series, double value);
+
+        /// <summary>
+        ///  Records a value into the series of a dynamic attribute set. Finding an existing set does not
+        ///  allocate. A new set allocates once.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metric_record_attrs", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metric_record_attrs(uint instrument, double value, AttrRaw* attributes, int attribute_count);
+
+        /// <summary>
+        ///  Takes every pending value into a snapshot and resets the series.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metrics_collect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metrics_collect(CollectRaw* @out);
+
+        [DllImport(__DllName, EntryPoint = "unimetry_metrics_point", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metrics_point(uint index, PointRaw* @out);
+
+        /// <summary>
+        ///  Copies the bucket counts of a histogram point. Returns the number written.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metrics_buckets", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metrics_buckets(uint bucket_index, ulong* @out, int capacity);
+
+        /// <summary>
+        ///  Writes the pending record count of each shard for a series. Returns the number written.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_metric_shard_counts", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_metric_shard_counts(uint series, ulong* @out, int capacity);
+
+        /// <summary>
+        ///  Registers a counter with no attributes and returns its series id. Kept from the first
+        ///  proof of concept.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_counter_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_counter_register(byte* name, int name_len, uint* out_id);
@@ -43,25 +111,92 @@ namespace Unimetry.NativeCore
         [DllImport(__DllName, EntryPoint = "unimetry_counter_add", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_counter_add(uint id, double delta);
 
+        /// <summary>
+        ///  Reads the pending sum of a counter without resetting it.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_counter_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_counter_read(uint id, double* out_value);
 
         /// <summary>
-        ///  Registers a span name and writes a non-zero id.
-        ///  `name` is UTF-8 and is copied before the function returns.
+        ///  Registers a span name and returns its id. The text is copied before the call returns.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_span_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_span_register(byte* name, int name_len, uint* out_id);
 
         /// <summary>
-        ///  Starts a span for a registered name and writes a non-zero handle.
-        ///  The handle is the only span state C# needs to keep.
+        ///  Starts a span. `parent` may be null for a new trace. The result carries the ids even when
+        ///  the span is not recorded, so the caller can keep passing the context on.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_span_start", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_span_start(uint name_id, SpanContextRaw* parent, SpanStartRaw* @out);
+
+        /// <summary>
+        ///  Starts a span with no parent and returns only the handle. Kept from the first proof of
+        ///  concept.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_span_begin", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_span_begin(uint name_id, ulong* out_handle);
 
         [DllImport(__DllName, EntryPoint = "unimetry_span_end", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_span_end(ulong handle);
+
+        /// <summary>
+        ///  Sets the status of a live span: 0 unset, 1 ok, 2 error.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_span_set_status", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_span_set_status(ulong handle, uint status);
+
+        /// <summary>
+        ///  Sets the sampler: 0 always on, 1 always off, 2 trace id ratio, 3 parent-based on,
+        ///  4 parent-based off, 5 parent-based trace id ratio. `ratio` is read by kinds 2 and 5.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_sampler_set", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_sampler_set(uint kind, double ratio);
+
+        /// <summary>
+        ///  Takes the next finished span. Returns 1 when `out` was written, 0 when none is queued.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_span_pop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_span_pop(FinishedSpanRaw* @out);
+
+        /// <summary>
+        ///  Sets a baggage entry. An empty value removes the key.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_baggage_set", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_baggage_set(byte* key, int key_len, byte* value, int value_len);
+
+        /// <summary>
+        ///  Id of the baggage set in force now. Zero is the empty set.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_baggage_current", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint unimetry_baggage_current();
+
+        /// <summary>
+        ///  Copies the text of a baggage set. `out_len` receives the full length. Returns -5 when the
+        ///  set has been overwritten.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_baggage_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_baggage_read(uint id, byte* @out, int capacity, int* out_len);
+
+        /// <summary>
+        ///  Queues a log record whose message is UTF-8. A zero timestamp means now.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_log_emit_utf8", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_log_emit_utf8(LogRecordRaw* record, byte* text_ptr, int text_len);
+
+        /// <summary>
+        ///  Queues a log record whose message is UTF-16, as .NET strings are. `text_len` counts `u16`
+        ///  units. Conversion to UTF-8 happens during the copy.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_log_emit_utf16", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_log_emit_utf16(LogRecordRaw* record, ushort* text_ptr, int text_len);
+
+        /// <summary>
+        ///  Takes the next log record. Returns 1 when `out` and up to `capacity` bytes of `body` were
+        ///  written, 0 when none is queued. `out.body_len` is the full length.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_log_pop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_log_pop(LogRecordRaw* @out, byte* body, int capacity);
 
         /// <summary>
         ///  Allocations inside this library since the process started. Unity's allocator is not included.
@@ -88,6 +223,137 @@ namespace Unimetry.NativeCore
         internal static extern ulong unimetry_dealloc_bytes();
 
 
+    }
+
+    /// <summary>
+    ///  Passed to `unimetry_init_with_config`. A zero field selects the default.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct InitConfigRaw
+    {
+        public uint struct_size;
+        public uint shards;
+        public uint span_slots_per_shard;
+        public uint span_queue_per_shard;
+        public uint max_span_names;
+        public uint max_series;
+        public uint max_histogram_series;
+        public uint max_attributes;
+        public uint log_queue_per_shard;
+        public uint log_max_message_bytes;
+    }
+
+    /// <summary>
+    ///  Parent context for `unimetry_span_start`. `flags`: bit 0 sampled, bit 1 remote.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct SpanContextRaw
+    {
+        public ulong trace_high;
+        public ulong trace_low;
+        public ulong span_id;
+        public uint flags;
+        public uint reserved;
+    }
+
+    /// <summary>
+    ///  Result of `unimetry_span_start`. `flags` bit 0 is set when the span is recorded.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct SpanStartRaw
+    {
+        public ulong handle;
+        public ulong trace_high;
+        public ulong trace_low;
+        public ulong span_id;
+        public ulong parent_span_id;
+        public uint flags;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct FinishedSpanRaw
+    {
+        public ulong trace_high;
+        public ulong trace_low;
+        public ulong span_id;
+        public ulong parent_span_id;
+        public ulong start_unix_nanos;
+        public ulong end_unix_nanos;
+        public uint name_id;
+        public uint baggage_id;
+        public uint status;
+        public uint flags;
+    }
+
+    /// <summary>
+    ///  One metric attribute. `kind`: 0 string, 1 integer, 2 double, 3 bool. For a string the text is
+    ///  `text`/`text_len`; for the other kinds the value is in `bits` (a double as its bit pattern).
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct AttrRaw
+    {
+        public byte* key;
+        public uint key_len;
+        public uint kind;
+        public byte* text;
+        public uint text_len;
+        public uint reserved;
+        public ulong bits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct CollectRaw
+    {
+        public ulong start_unix_nanos;
+        public ulong end_unix_nanos;
+        public uint points;
+        public uint flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct PointRaw
+    {
+        public uint series;
+        public uint kind;
+        public ulong count;
+        public double sum;
+        public double min;
+        public double max;
+        public uint bucket_index;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct LogRecordRaw
+    {
+        public ulong timestamp_unix_nanos;
+        public ulong trace_high;
+        public ulong trace_low;
+        public ulong span_id;
+        public uint severity;
+        public uint flags;
+        public uint body_len;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct StatsRaw
+    {
+        public ulong spans_started;
+        public ulong spans_ended;
+        public ulong spans_unsampled;
+        public ulong spans_dropped_full;
+        public ulong spans_dropped_queue;
+        public ulong spans_invalid_end;
+        public ulong spans_live;
+        public ulong logs_emitted;
+        public ulong logs_dropped;
+        public ulong logs_truncated;
+        public ulong series;
+        public ulong memory_budget_bytes;
+        public ulong shards;
+        public ulong histogram_drops;
     }
 
 

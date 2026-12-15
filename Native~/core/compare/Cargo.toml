@@ -1,0 +1,20 @@
+[package]
+name = "unimetry-compare"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Phase 2 comparison of the OpenTelemetry Rust SDK against the unimetry-core hot path. Not shipped."
+
+# Keeps this crate out of the parent package, so the shipped cdylib has no SDK dependency.
+[workspace]
+
+[dependencies]
+unimetry-core = { path = ".." }
+opentelemetry = { version = "0.33", features = ["trace", "metrics"] }
+opentelemetry_sdk = { version = "0.33", features = ["trace", "metrics", "testing"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+debug = false

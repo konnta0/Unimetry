@@ -164,6 +164,13 @@ namespace Unimetry.Internal
                 Slot.Value = current.Previous;
             }
 
+            var recorder = spanRecorder;
+            if (recorder == null)
+            {
+                // Nobody receives the export, so do not build it.
+                return;
+            }
+
             var endNano = EventClock.UnixNano();
             if (endNano < span.StartUnixNano)
             {
@@ -192,7 +199,7 @@ namespace Unimetry.Internal
                 Baggage = FormatBaggage(),
                 Resource = span.Resource,
             };
-            spanRecorder?.Invoke(export);
+            recorder(export);
         }
 
         public static void ApplyToError(ref string traceId, ref string parentSpanId)

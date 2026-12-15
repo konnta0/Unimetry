@@ -93,5 +93,25 @@ namespace Unimetry.Tests
             Assert.That(report, Does.Contain("frame_series=frames_csharp_span"));
             Assert.That(report, Does.Contain("frame_series=frames_native_span"));
         }
+
+        [Test]
+        [Timeout(1800000)]
+        public void NativeCore_Phase2Benchmark()
+        {
+            if (!NativeCoreProbe.LibraryExists)
+            {
+                Assert.Ignore("Native core dylib is absent. Run Native~/core/build.sh.");
+            }
+
+            var report = NativeCorePhase2Scenarios.Measure();
+            TestContext.WriteLine(report);
+            Assert.That(report, Does.Contain("phase=p2_counter_prereg_native"));
+            Assert.That(report, Does.Contain("phase=p2_span_unsampled_native"));
+            Assert.That(report, Does.Contain("phase=p2_threads8_counter_same_native"));
+            Assert.That(report, Does.Contain("phase=p2_log_utf16_ascii128_native"));
+            Assert.That(report, Does.Contain("frame_series=frames_native2_explicit"));
+            Assert.That(report, Does.Contain("async_context_mismatches_native=0"));
+            Assert.That(report, Does.Contain("verify_failures=0"), "A phase lost or repeated records.");
+        }
     }
 }

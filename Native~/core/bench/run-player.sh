@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the built IL2CPP player N times and saves the raw text per run.
 #   run-player.sh <runs> <label> [--development]
+# BENCH_MODE=phase2|scenarios|memory|all picks what the player runs (default all).
 # Output: Native~/core/results/<label>/<kind>-run-<k>.txt and <kind>-summary.md
 # kind is il2cpp-release or il2cpp-development.
 set -eu
@@ -22,7 +23,7 @@ fi
 k=1
 while [ "$k" -le "$runs" ]; do
   "$app/Contents/MacOS/UnitySample" -batchmode -nographics -logFile /dev/null \
-    --bench-mode all --bench-out "$out/$kind-run-$k.txt" > /dev/null 2>&1
+    --bench-mode "${BENCH_MODE:-all}" --bench-out "$out/$kind-run-$k.txt" > /dev/null 2>&1
   echo "run $k done"
   k=$((k + 1))
 done

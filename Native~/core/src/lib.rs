@@ -1,374 +1,188 @@
-//! In-process proof of the native core.
+//! Unimetry native telemetry core.
 //!
-//! This crate records counters and span handles. It does not export OTLP and it does not
-//! keep a thread-local call context. Async flow stays on the C# side, which holds the handle.
+//! The crate holds the in-process part of telemetry: metrics, spans and logs. It stores
+//! records in preallocated, sharded memory and hands finished records to a consumer through
+//! bounded queues. It does not export anything yet. Export, persistence and retry come in a
+//! later phase.
 //!
-//! Hot-path calls take a numeric id. Names are copied only when an instrument is registered.
-//! Pointers from C# are not stored.
+//! * Hot-path calls take numeric ids or handles. Names and attribute sets are copied once, when
+//!   they are registered.
+//! * Pointers from C# are borrowed for the duration of one call and never stored.
+//! * Nothing on a recording path allocates or waits on another recording thread.
+//! * Every exported function catches panics, so an internal bug becomes an error code.
+//!
+//! The managed shipping runtime does not call this crate.
 
-mod alloc;
-mod ffi;
+pub mod alloc;
+pub mod baggage;
+pub mod clock;
+pub mod engine;
+pub mod ffi;
+pub mod ids;
+pub mod logs;
+pub mod metrics;
+pub mod sampler;
+pub mod shard;
+pub mod spans;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
-const MAX_COUNTERS: usize = 64;
-const MAX_SPANS: usize = 1024;
-const MAX_NAME_LEN: i32 = 128;
+use engine::{Config, Engine};
 
-const ERR_STATE: i32 = -1;
-const ERR_ARGUMENT: i32 = -2;
-const ERR_FULL: i32 = -3;
-const ERR_PANIC: i32 = -4;
+pub const ERR_STATE: i32 = -1;
+pub const ERR_ARGUMENT: i32 = -2;
+pub const ERR_FULL: i32 = -3;
+pub const ERR_PANIC: i32 = -4;
 
-struct Core;
+/// The process-wide engine is shared, so tests that use it take this lock.
+#[cfg(test)]
+pub(crate) static TEST_ORDER: Mutex<()> = Mutex::new(());
 
-struct SpanSlot {
-    /// Zero when the slot is free. Otherwise the handle that owns it.
-    owner: AtomicU64,
-    name_id: AtomicU32,
-    started: AtomicU64,
-}
+/// Different configurations the process may use over its lifetime. Each one keeps its tables.
+const MAX_CONFIGS: usize = 32;
 
-struct Store {
-    counter_names: Mutex<Vec<String>>,
-    counter_count: AtomicU32,
-    counter_sums: [AtomicU64; MAX_COUNTERS],
-    span_names: Mutex<Vec<String>>,
-    span_count: AtomicU32,
-    spans: Box<[SpanSlot]>,
-    span_seq: AtomicU64,
-    closed_spans: AtomicU64,
-}
-
-static GATE: Mutex<()> = Mutex::new(());
-static STATE: AtomicU32 = AtomicU32::new(0);
+/// The running engine, or null when the core is shut down.
+///
+/// Engines are created once per distinct configuration and are never freed, so a thread that
+/// loaded the pointer just before a shutdown can still use it safely. A re-initialisation with
+/// the same configuration reuses the engine and clears it.
+static CURRENT: AtomicPtr<Engine> = AtomicPtr::new(std::ptr::null_mut());
+static RETAINED: Mutex<Vec<&'static Engine>> = Mutex::new(Vec::new());
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
-fn store() -> &'static Store {
-    use std::sync::OnceLock;
-    static STORE: OnceLock<Store> = OnceLock::new();
-    STORE.get_or_init(|| Store {
-        counter_names: Mutex::new(Vec::with_capacity(MAX_COUNTERS)),
-        counter_count: AtomicU32::new(0),
-        counter_sums: std::array::from_fn(|_| AtomicU64::new(0)),
-        span_names: Mutex::new(Vec::with_capacity(64)),
-        span_count: AtomicU32::new(0),
-        spans: (0..MAX_SPANS)
-            .map(|_| SpanSlot {
-                owner: AtomicU64::new(0),
-                name_id: AtomicU32::new(0),
-                started: AtomicU64::new(0),
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-        span_seq: AtomicU64::new(0),
-        closed_spans: AtomicU64::new(0),
-    })
+/// The running engine.
+#[inline]
+pub fn current() -> Option<&'static Engine> {
+    // SAFETY: `CURRENT` only ever holds null or a pointer made from `Box::leak` in `init`.
+    // That allocation is never freed, so the reference is valid for the whole process.
+    unsafe { CURRENT.load(Ordering::Acquire).as_ref() }
 }
 
-fn guard(body: impl FnOnce() -> Result<i32, i32>) -> Result<i32, i32> {
+/// Starts the core with `config`. Starting a running core with the same configuration succeeds
+/// and changes nothing. A different configuration needs a shutdown first.
+pub fn init(config: Config) -> Result<i32, i32> {
+    let config = config.validate()?;
+    let mut retained = lock(&RETAINED);
+    if let Some(running) = current() {
+        return if *running.config() == config { Ok(0) } else { Err(ERR_STATE) };
+    }
+    let engine = engine_for(&mut retained, config, MAX_CONFIGS)?;
+    engine.start();
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    CURRENT.store(engine as *const Engine as *mut Engine, Ordering::Release);
+    Ok(0)
+}
+
+/// Finds the engine built for `config`, or builds and keeps one while fewer than `limit` exist.
+fn engine_for(
+    retained: &mut Vec<&'static Engine>,
+    config: Config,
+    limit: usize,
+) -> Result<&'static Engine, i32> {
+    if let Some(existing) = retained.iter().copied().find(|e| *e.config() == config) {
+        return Ok(existing);
+    }
+    if retained.len() >= limit {
+        return Err(ERR_FULL);
+    }
+    let created: &'static Engine = Box::leak(Box::new(Engine::new(config)?));
+    retained.push(created);
+    Ok(created)
+}
+
+/// Stops the core. Callers should stop recording first. A call that races the shutdown is safe
+/// and its record is lost.
+pub fn shutdown() -> Result<i32, i32> {
+    let _retained = lock(&RETAINED);
+    let previous = CURRENT.swap(std::ptr::null_mut(), Ordering::AcqRel);
+    // SAFETY: see `engine`.
+    if let Some(engine) = unsafe { previous.as_ref() } {
+        engine.stop();
+    }
+    Ok(0)
+}
+
+/// Number of times the core went from stopped to running.
+pub fn generation() -> u32 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+pub(crate) fn guard<T>(body: impl FnOnce() -> Result<T, i32>) -> Result<T, i32> {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(result) => result,
         Err(_) => Err(ERR_PANIC),
     }
 }
 
-impl Core {
-    fn init() -> Result<i32, i32> {
-        let _gate = lock();
-        if STATE.load(Ordering::Acquire) == 1 {
-            return Ok(0);
-        }
-
-        let store = store();
-        store
-            .counter_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        store.counter_count.store(0, Ordering::Relaxed);
-        for sum in &store.counter_sums {
-            sum.store(0, Ordering::Relaxed);
-        }
-        store
-            .span_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        store.span_count.store(0, Ordering::Relaxed);
-        for slot in store.spans.iter() {
-            slot.owner.store(0, Ordering::Relaxed);
-            slot.name_id.store(0, Ordering::Relaxed);
-            slot.started.store(0, Ordering::Relaxed);
-        }
-        store.span_seq.store(0, Ordering::Relaxed);
-        store.closed_spans.store(0, Ordering::Relaxed);
-        GENERATION.fetch_add(1, Ordering::Relaxed);
-        STATE.store(1, Ordering::Release);
-        Ok(0)
-    }
-
-    fn shutdown() -> Result<i32, i32> {
-        let _gate = lock();
-        if STATE.load(Ordering::Acquire) == 0 {
-            return Ok(0);
-        }
-
-        STATE.store(0, Ordering::Release);
-        let store = store();
-        store
-            .counter_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        store.counter_count.store(0, Ordering::Relaxed);
-        for sum in &store.counter_sums {
-            sum.store(0, Ordering::Relaxed);
-        }
-        store
-            .span_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        store.span_count.store(0, Ordering::Relaxed);
-        for slot in store.spans.iter() {
-            slot.owner.store(0, Ordering::Relaxed);
-        }
-        Ok(0)
-    }
-
-    fn generation() -> u32 {
-        GENERATION.load(Ordering::Relaxed)
-    }
-
-    fn register_counter(name: &str) -> Result<u32, i32> {
-        let _gate = lock();
-        require_active()?;
-        let store = store();
-        let mut names = store
-            .counter_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(index) = names.iter().position(|existing| existing == name) {
-            return Ok((index as u32) + 1);
-        }
-        if names.len() >= MAX_COUNTERS {
-            return Err(ERR_FULL);
-        }
-        names.push(name.to_owned());
-        let id = names.len() as u32;
-        store.counter_count.store(id, Ordering::Release);
-        Ok(id)
-    }
-
-    fn add_counter(id: u32, delta: f64) -> Result<i32, i32> {
-        if !delta.is_finite() || delta <= 0.0 {
-            return Err(ERR_ARGUMENT);
-        }
-        if STATE.load(Ordering::Acquire) == 0 {
-            return Err(ERR_STATE);
-        }
-        let store = store();
-        let index = counter_index(id, store.counter_count.load(Ordering::Acquire))?;
-        atomic_f64_add(&store.counter_sums[index], delta);
-        Ok(0)
-    }
-
-    fn read_counter(id: u32) -> Result<f64, i32> {
-        if STATE.load(Ordering::Acquire) == 0 {
-            return Err(ERR_STATE);
-        }
-        let store = store();
-        let index = counter_index(id, store.counter_count.load(Ordering::Acquire))?;
-        Ok(f64::from_bits(
-            store.counter_sums[index].load(Ordering::Relaxed),
-        ))
-    }
-
-    fn register_span(name: &str) -> Result<u32, i32> {
-        let _gate = lock();
-        require_active()?;
-        let store = store();
-        let mut names = store
-            .span_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(index) = names.iter().position(|existing| existing == name) {
-            return Ok((index as u32) + 1);
-        }
-        if names.len() >= 64 {
-            return Err(ERR_FULL);
-        }
-        names.push(name.to_owned());
-        let id = names.len() as u32;
-        store.span_count.store(id, Ordering::Release);
-        Ok(id)
-    }
-
-    fn begin_span(name_id: u32) -> Result<u64, i32> {
-        if STATE.load(Ordering::Acquire) == 0 {
-            return Err(ERR_STATE);
-        }
-        let store = store();
-        if name_id == 0 || name_id > store.span_count.load(Ordering::Acquire) {
-            return Err(ERR_ARGUMENT);
-        }
-
-        let started = unix_nanos();
-        for _ in 0..8 {
-            let handle = store.span_seq.fetch_add(1, Ordering::Relaxed) + 1;
-            let slot = &store.spans[(handle as usize) % MAX_SPANS];
-            if slot
-                .owner
-                .compare_exchange(0, handle, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-            {
-                slot.name_id.store(name_id, Ordering::Relaxed);
-                slot.started.store(started, Ordering::Relaxed);
-                return Ok(handle);
-            }
-        }
-        Err(ERR_FULL)
-    }
-
-    fn end_span(handle: u64) -> Result<i32, i32> {
-        if handle == 0 {
-            return Err(ERR_ARGUMENT);
-        }
-        if STATE.load(Ordering::Acquire) == 0 {
-            return Err(ERR_STATE);
-        }
-        let slot = &store().spans[(handle as usize) % MAX_SPANS];
-        if slot
-            .owner
-            .compare_exchange(handle, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_err()
-        {
-            return Err(ERR_ARGUMENT);
-        }
-        let _started = slot.started.load(Ordering::Relaxed);
-        store().closed_spans.fetch_add(1, Ordering::Relaxed);
-        Ok(0)
-    }
-}
-
-fn counter_index(id: u32, registered: u32) -> Result<usize, i32> {
-    if id == 0 || id > registered || id as usize > MAX_COUNTERS {
-        return Err(ERR_ARGUMENT);
-    }
-    Ok((id as usize) - 1)
-}
-
-fn require_active() -> Result<(), i32> {
-    if STATE.load(Ordering::Acquire) == 0 {
-        Err(ERR_STATE)
-    } else {
-        Ok(())
-    }
-}
-
-fn lock() -> std::sync::MutexGuard<'static, ()> {
-    GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn atomic_f64_add(target: &AtomicU64, delta: f64) {
-    let mut current = target.load(Ordering::Relaxed);
-    loop {
-        let next = f64::from_bits(current) + delta;
-        match target.compare_exchange_weak(
-            current,
-            next.to_bits(),
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => return,
-            Err(observed) => current = observed,
-        }
-    }
-}
-
-fn unix_nanos() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos() as u64)
-        .unwrap_or(0)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metrics::Kind;
 
-    static TEST_ORDER: Mutex<()> = Mutex::new(());
-
-    #[test]
-    fn init_and_shutdown_are_idempotent() {
-        let _order = TEST_ORDER.lock().unwrap();
-        assert_eq!(Core::shutdown().unwrap(), 0);
-        assert_eq!(Core::init().unwrap(), 0);
-        let generation = Core::generation();
-        assert_eq!(Core::init().unwrap(), 0);
-        assert_eq!(Core::generation(), generation);
-        assert_eq!(Core::shutdown().unwrap(), 0);
-        assert_eq!(Core::shutdown().unwrap(), 0);
-        assert_eq!(Core::init().unwrap(), 0);
-        assert_eq!(Core::generation(), generation + 1);
-        Core::shutdown().unwrap();
+    fn small(shards: u32) -> Config {
+        Config { shards, span_slots_per_shard: 8, span_queue_per_shard: 8, ..Config::default() }
     }
 
     #[test]
-    fn counter_sum_uses_the_registered_id() {
-        let _order = TEST_ORDER.lock().unwrap();
-        Core::init().unwrap();
-        let id = Core::register_counter("game.match.started").unwrap();
-        assert_eq!(Core::register_counter("game.match.started").unwrap(), id);
-        assert_eq!(Core::add_counter(id, 1.5).unwrap(), 0);
-        assert_eq!(Core::add_counter(id, 2.5).unwrap(), 0);
-        assert_eq!(Core::read_counter(id).unwrap(), 4.0);
-        assert_eq!(Core::add_counter(id, f64::NAN).unwrap_err(), ERR_ARGUMENT);
-        assert_eq!(Core::add_counter(0, 1.0).unwrap_err(), ERR_ARGUMENT);
-        Core::shutdown().unwrap();
-        assert_eq!(Core::add_counter(id, 1.0).unwrap_err(), ERR_STATE);
+    fn init_and_shutdown_are_idempotent_and_count_generations() {
+        let _order = lock(&crate::TEST_ORDER);
+        shutdown().unwrap();
+        let generation = generation();
+        assert_eq!(init(small(2)), Ok(0));
+        assert_eq!(init(small(2)), Ok(0));
+        assert_eq!(self::generation(), generation + 1);
+        // A different configuration is refused while running and accepted after a shutdown.
+        assert_eq!(init(small(4)), Err(ERR_STATE));
+        assert_eq!(shutdown(), Ok(0));
+        assert_eq!(shutdown(), Ok(0));
+        assert!(current().is_none());
+        assert_eq!(init(small(4)), Ok(0));
+        assert_eq!(self::generation(), generation + 2);
+        shutdown().unwrap();
     }
 
     #[test]
-    fn span_handle_opens_and_closes() {
-        let _order = TEST_ORDER.lock().unwrap();
-        Core::init().unwrap();
-        let name = Core::register_span("match.load").unwrap();
-        let handle = Core::begin_span(name).unwrap();
-        assert_ne!(handle, 0);
-        assert_eq!(Core::end_span(handle).unwrap(), 0);
-        assert_eq!(Core::end_span(handle).unwrap_err(), ERR_ARGUMENT);
-        assert_eq!(Core::begin_span(0).unwrap_err(), ERR_ARGUMENT);
-        Core::shutdown().unwrap();
+    fn invalid_configuration_is_rejected_without_starting() {
+        let _order = lock(&crate::TEST_ORDER);
+        shutdown().unwrap();
+        assert_eq!(init(Config { shards: 3, ..Config::default() }), Err(ERR_ARGUMENT));
+        assert!(current().is_none());
     }
 
     #[test]
-    fn counter_and_span_hot_path_does_not_allocate() {
-        let _order = TEST_ORDER.lock().unwrap();
-        Core::init().unwrap();
-        let counter = Core::register_counter("alloc.probe").unwrap();
-        let span = Core::register_span("alloc.span").unwrap();
-        Core::add_counter(counter, 1.0).unwrap();
-        let warmup = Core::begin_span(span).unwrap();
-        Core::end_span(warmup).unwrap();
-
-        let count = alloc::allocation_count();
-        let bytes = alloc::allocation_bytes();
-        Core::add_counter(counter, 1.0).unwrap();
-        let handle = Core::begin_span(span).unwrap();
-        Core::end_span(handle).unwrap();
-        assert_eq!(alloc::allocation_count(), count);
-        assert_eq!(alloc::allocation_bytes(), bytes);
-        Core::shutdown().unwrap();
+    fn reinitialising_with_the_same_config_reuses_the_engine_and_clears_it() {
+        let _order = lock(&crate::TEST_ORDER);
+        shutdown().unwrap();
+        init(small(2)).unwrap();
+        let first = current().unwrap() as *const Engine;
+        let series = current().unwrap().metric_register_plain("c", "", Kind::Counter).unwrap();
+        shutdown().unwrap();
+        init(small(2)).unwrap();
+        assert_eq!(current().unwrap() as *const Engine, first);
+        assert_eq!(current().unwrap().metric_record(series, 1.0), Err(ERR_ARGUMENT));
+        shutdown().unwrap();
     }
 
     #[test]
-    fn panic_does_not_escape_guard() {
-        let result = guard(|| panic!("ffi boundary"));
+    fn the_number_of_distinct_configurations_is_bounded() {
+        let mut retained = Vec::new();
+        let a = engine_for(&mut retained, small(1), 2).unwrap();
+        let b = engine_for(&mut retained, small(2), 2).unwrap();
+        assert!(!std::ptr::eq(a, b));
+        assert!(std::ptr::eq(engine_for(&mut retained, small(1), 2).unwrap(), a));
+        assert_eq!(engine_for(&mut retained, small(4), 2).err(), Some(ERR_FULL));
+        assert_eq!(retained.len(), 2);
+    }
+
+    #[test]
+    fn a_panic_does_not_escape_the_guard() {
+        let result: Result<i32, i32> = guard(|| panic!("ffi boundary"));
         assert_eq!(result.unwrap_err(), ERR_PANIC);
     }
 }

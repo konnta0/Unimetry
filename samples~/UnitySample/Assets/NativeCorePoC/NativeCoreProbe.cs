@@ -12,7 +12,7 @@ namespace Unimetry.NativeCore
     public static unsafe class NativeCoreProbe
     {
         /// <summary>ABI expected by this binding.</summary>
-        public const int AbiVersion = 1;
+        public const int AbiVersion = 2;
 
         /// <summary>The native call completed.</summary>
         public const int Ok = 0;

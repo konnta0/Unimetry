@@ -165,6 +165,31 @@ namespace Unimetry.Tests
             StringAssert.Contains("\"eventName\":\"player.jump\"", payload);
         }
 
+        [Test]
+        public void Span_WithoutARecorderDoesNotBuildAnExport()
+        {
+            TraceContext.Clear();
+            try
+            {
+                var without = NativeCore.ManagedAllocationProbe.Measure(() => TraceContext.Start("span").Dispose(), 64);
+                var exported = 0;
+                TraceContext.SetSpanRecorder(item => exported++);
+                var with = NativeCore.ManagedAllocationProbe.Measure(() => TraceContext.Start("span").Dispose(), 64);
+                if (!without.IsAvailable || !with.IsAvailable)
+                {
+                    Assert.Ignore("The profiler GC.Alloc counter is unavailable.");
+                }
+
+                Assert.AreEqual(65, exported);
+                TestContext.WriteLine("span allocations without recorder=" + without.Count + " with recorder=" + with.Count);
+                Assert.Less(without.Count, with.Count, "A span nobody records must not build a PendingExport.");
+            }
+            finally
+            {
+                TraceContext.Clear();
+            }
+        }
+
         private static long AllocatedBytes(Action action, int iterations)
         {
             for (var index = 0; index < 16; index++)

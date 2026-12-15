@@ -2,6 +2,7 @@
 # Runs the Editor Mono benchmarks N times and saves the raw text per run.
 #   run-editor.sh <runs> <label>
 # Output: Native~/core/results/<label>/editor-run-<k>.txt and editor-summary.md
+# TESTS overrides the semicolon-separated test filter.
 # Needs the dylib from Native~/core/build.sh. Close any other Unity that has the sample open.
 set -eu
 . "$(dirname "$0")/common.sh"
@@ -9,7 +10,7 @@ runs="${1:-5}"
 label="${2:-$(date +%Y%m%d)-editor}"
 out="$results_root/$label"
 mkdir -p "$out"
-tests="NativeCore_RecordsCounterAndSpanWithoutManagedAllocation;NativeCore_ScenarioBenchmark"
+tests="${TESTS:-NativeCore_RecordsCounterAndSpanWithoutManagedAllocation;NativeCore_ScenarioBenchmark;NativeCore_Phase2Benchmark}"
 k=1
 while [ "$k" -le "$runs" ]; do
   xml="$out/editor-run-$k.xml"
