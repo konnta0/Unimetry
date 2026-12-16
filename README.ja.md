@@ -6,7 +6,7 @@ Unity 向けのクラッシュ / エラー計装ライブラリ。管理例外�
 
 標準の OpenTelemetry .NET SDK に依存せず、Unity のランタイム制約（`Meter` 非対応、`DiagnosticSource` 限定など）を回避するため、最小限の OTLP エクスポーターを自前実装しています。
 
-## 現状のスコープ (v0.13.0)
+## 現状のスコープ (v0.14.0)
 
 | 対象 | 状態 |
 | --- | --- |
@@ -50,6 +50,23 @@ Unity App
 
 `unimetry.source`, `unimetry.fingerprint` はライブラリ固有属性です。
 
+
+## ルートパッケージ Git インストールからの移行 (v0.14.0)
+
+v0.14.0 より前はリポジトリ直下が UPM パッケージでした（`?path=/`）。パッケージは `Packages/com.konnta0.unimetry` に移り、開発ツリー（`native/`、`docs/`、`samples/`）はその外側にあります。
+
+`Packages/manifest.json` を次のように更新してください。
+
+```json
+{
+  "dependencies": {
+    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
+  }
+}
+```
+
+ローカルの `file:` 参照は `file:../Packages/com.konnta0.unimetry`（プロジェクトからの相対パス）へ。`?path=/` の互換シムはありません。
+
 ## インストール
 
 ### ローカル sample プロジェクト
@@ -58,7 +75,7 @@ Unity App
 git clone https://github.com/konnta0/unimetry.git
 ```
 
-Unity Hub で `samples~/UnitySample` を開いてください。詳細は [samples~/UnitySample/README.ja.md](samples~/UnitySample/README.ja.md) を参照。Aspire ダッシュボードへ Unity から要求を送るときは [samples~/Aspire](samples~/Aspire/README.ja.md) を起動し、Unimetry の endpoint を `http://localhost:18890` にしてください。
+Unity Hub で `samples/UnitySample` を開いてください。詳細は [samples/UnitySample/README.ja.md](samples/UnitySample/README.ja.md) を参照。Aspire ダッシュボードへ Unity から要求を送るときは [samples/Aspire](samples/Aspire/README.ja.md) を起動し、Unimetry の endpoint を `http://localhost:18890` にしてください。
 
 ### 他プロジェクトへの組み込み
 
@@ -67,7 +84,7 @@ Unity Hub で `samples~/UnitySample` を開いてください。詳細は [sampl
 ```json
 {
   "dependencies": {
-    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/"
+    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
   }
 }
 ```
@@ -222,7 +239,7 @@ UnimetryClient.AddBreadcrumb("entered match");
 
 `AddBreadcrumb` は短い軌跡を保持します (既定は直近 30 秒、64 件)。ネイティブクラッシュキャプチャが無効のときは何もしません。未処理例外フィルタは Windows スタンドアロンプレイヤーにだけ入り、Editor では入りません。未処理のネイティブ例外は `persistentDataPath/unimetry/crashes/*.crash.json` に書かれます。次回起動時にキャプチャがまだ有効なら、`unimetry.record_type=crash`、`crash.signal`、`device.model`、`os.type`、`app.build_id` を付けた OTLP Log をキューへ入れます。`ExportErrorSpans` が true のときは `unity.crash` span を 1 本含めます。
 
-`CaptureMinidumps` はアーティファクトの隣にミニダンプを書きます。上限は `MaxMinidumpBytes` (既定 4 MiB、最大 32 MiB) です。ダンプはディスクに残り、OTLP ペイロードには埋め込みません。ミニダンプは Windows のみです。macOS、iOS、Android プレイヤーは `Plugins/` のネイティブヘルパーで `SIGSEGV`、`SIGBUS`、`SIGABRT`、`SIGILL`、`SIGFPE` を記録します（macOS / Android は `libunimetry_crash`、iOS は静的ライブラリ）。`os.type` は `windows`、`darwin`、`ios`、`android` です。プラグインバイナリは `Native~/build.sh` で作ります（Android は NDK が必要。`ANDROID_NDK_HOME` か SDK の `ndk/`）。キャプチャを無効にした起動では、残っているアーティファクト、ミニダンプ、breadcrumb ファイルを削除します。送信前に `Sanitizer` がクラッシュ本文、managed stack、breadcrumb テキストへ適用されます。
+`CaptureMinidumps` はアーティファクトの隣にミニダンプを書きます。上限は `MaxMinidumpBytes` (既定 4 MiB、最大 32 MiB) です。ダンプはディスクに残り、OTLP ペイロードには埋め込みません。ミニダンプは Windows のみです。macOS、iOS、Android プレイヤーは `Plugins/` のネイティブヘルパーで `SIGSEGV`、`SIGBUS`、`SIGABRT`、`SIGILL`、`SIGFPE` を記録します（macOS / Android は `libunimetry_crash`、iOS は静的ライブラリ）。`os.type` は `windows`、`darwin`、`ios`、`android` です。プラグインバイナリは `native/crash/build.sh` で作ります（Android は NDK が必要。`ANDROID_NDK_HOME` か SDK の `ndk/`）。キャプチャを無効にした起動では、残っているアーティファクト、ミニダンプ、breadcrumb ファイルを削除します。送信前に `Sanitizer` がクラッシュ本文、managed stack、breadcrumb テキストへ適用されます。
 
 ## トレース、baggage、メトリクス
 
@@ -262,7 +279,7 @@ UnimetryMetric.RecordHistogram(
 
 オフラインキューは AES-256-CBC と HMAC-SHA256 で暗号化します。鍵はキューの隣の `persistentDataPath/unimetry/offline.key` です。`queue.json` をそのまま読めなくします。ディレクトリごとコピーされた場合の保護にはなりません。
 
-**Project Settings > Unimetry** から `Assets/Resources/UnimetrySettings.asset` を作れます。`UNIMETRY_OTLP_ENDPOINT` が無いときは、起動時にこのアセットを読みます。`samples/collector` の Collector はトレースを Jaeger (`http://localhost:16686`) へ転送します。OpenUPM はこのリポジトリ直下の `package.json` (`com.konnta0.unimetry`) から公開できます。
+**Project Settings > Unimetry** から `Assets/Resources/UnimetrySettings.asset` を作れます。`UNIMETRY_OTLP_ENDPOINT` が無いときは、起動時にこのアセットを読みます。`samples/collector` の Collector はトレースを Jaeger (`http://localhost:16686`) へ転送します。OpenUPM は `Packages/com.konnta0.unimetry`（`com.konnta0.unimetry`）から公開してください。
 
 ## 継続的インテグレーション
 

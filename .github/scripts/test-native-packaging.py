@@ -8,9 +8,9 @@ import tempfile
 
 repo = pathlib.Path(__file__).resolve().parents[2]
 stage = repo / ".github/scripts/stage-native-release.sh"
-validator = repo / "Native~/core/platform/validate-windows.py"
-dll = repo / "Plugins/Windows/unimetry_core.dll"
-meta = repo / "Plugins/Windows/unimetry_core.dll.meta"
+validator = repo / "native/core/platform/validate-windows.py"
+dll = repo / "Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll"
+meta = repo / "Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll.meta"
 
 
 def run(args, success=True):

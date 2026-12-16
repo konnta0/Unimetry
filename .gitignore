@@ -44,8 +44,8 @@ ExportedObj/
 **/[Bb]in/
 **/*.csproj
 **/*.sln
-!samples~/Aspire/**/*.csproj
-!samples~/Aspire/**/*.sln
+!samples/Aspire/**/*.csproj
+!samples/Aspire/**/*.sln
 *.suo
 *.tmp
 *.user
@@ -102,13 +102,13 @@ InitTestScene*.unity*
 /[Aa]ssets/[Ii]nit[Tt]est[Ss]cene*.unity*
 
 # Rust native-core proof of concept. The dylib is built locally and is not part of the package.
-Native~/core/target/
-samples~/UnitySample/Assets/Plugins/
-samples~/UnitySample/Assets/Plugins.meta
-samples~/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity
-samples~/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity.meta
+native/core/target/
+samples/UnitySample/Assets/Plugins/
+samples/UnitySample/Assets/Plugins.meta
+samples/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity
+samples/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity.meta
 
-# Optional ActivitySource comparison (Native~/core/bench/activity-bench.sh); never commit the staged copy or the downloaded DLLs.
-samples~/UnitySample/Assets/NativeCorePoC/ActivityBench/
-samples~/UnitySample/Assets/NativeCorePoC/ActivityBench.meta
-samples~/UnitySample/ActivityBench~/Plugins/
+# Optional ActivitySource comparison (native/core/bench/activity-bench.sh); never commit the staged copy or the downloaded DLLs.
+samples/UnitySample/Assets/NativeCorePoC/ActivityBench/
+samples/UnitySample/Assets/NativeCorePoC/ActivityBench.meta
+samples/UnitySample/ActivityBench~/Plugins/

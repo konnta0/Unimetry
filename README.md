@@ -6,7 +6,7 @@ A crash and error instrumentation library for Unity. It treats managed exception
 
 It does not depend on the standard OpenTelemetry .NET SDK. A minimal OTLP exporter is implemented in this package so it can run under Unity's runtime limits (no `Meter`, limited `DiagnosticSource`, and similar constraints).
 
-## Current scope (v0.13.0)
+## Current scope (v0.14.0)
 
 | Area | Status |
 | --- | --- |
@@ -50,6 +50,23 @@ Unity App
 
 `unimetry.source` and `unimetry.fingerprint` are library-specific attributes.
 
+
+## Migrating from root-package Git installs (v0.14.0)
+
+Before v0.14.0 the repository root was the UPM package (`?path=/`). The package now lives under `Packages/com.konnta0.unimetry`, and development trees (`native/`, `docs/`, `samples/`) sit beside it.
+
+Update `Packages/manifest.json`:
+
+```json
+{
+  "dependencies": {
+    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
+  }
+}
+```
+
+Local file embeds should point at `file:../Packages/com.konnta0.unimetry` (or the correct relative path from your project). There is no compatibility shim at `?path=/`.
+
 ## Install
 
 ### Local sample project
@@ -58,7 +75,7 @@ Unity App
 git clone https://github.com/konnta0/unimetry.git
 ```
 
-Open `samples~/UnitySample` in Unity Hub. See [samples~/UnitySample/README.md](samples~/UnitySample/README.md). To send Unity requests into an Aspire dashboard, start [samples~/Aspire](samples~/Aspire/README.md) and point Unimetry at `http://localhost:18890`.
+Open `samples/UnitySample` in Unity Hub. See [samples/UnitySample/README.md](samples/UnitySample/README.md). To send Unity requests into an Aspire dashboard, start [samples/Aspire](samples/Aspire/README.md) and point Unimetry at `http://localhost:18890`.
 
 ### Add to another project
 
@@ -67,7 +84,7 @@ Open `samples~/UnitySample` in Unity Hub. See [samples~/UnitySample/README.md](s
 ```json
 {
   "dependencies": {
-    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/"
+    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
   }
 }
 ```
@@ -222,7 +239,7 @@ UnimetryClient.AddBreadcrumb("entered match");
 
 `AddBreadcrumb` keeps a short trail (last 30 seconds, 64 entries by default). It does nothing unless native crash capture is enabled. The unhandled-exception filter is installed only in Windows standalone players, not in the Editor. An unhandled native exception writes `persistentDataPath/unimetry/crashes/*.crash.json`. On the next launch, if capture is still enabled, Unimetry enqueues an OTLP log with `unimetry.record_type=crash`, `crash.signal`, `device.model`, `os.type`, and `app.build_id`. One `unity.crash` span is included when `ExportErrorSpans` is true.
 
-`CaptureMinidumps` writes a minidump beside the artifact, capped by `MaxMinidumpBytes` (default 4 MiB, maximum 32 MiB). The dump stays on disk and is not embedded in the OTLP payload. It is Windows-only. macOS, iOS, and Android players record `SIGSEGV`, `SIGBUS`, `SIGABRT`, `SIGILL`, and `SIGFPE` through the native helper in `Plugins/` (`libunimetry_crash` on macOS and Android, a static library on iOS). `os.type` is `windows`, `darwin`, `ios`, or `android`. Run `Native~/build.sh` to produce the plugin binaries (Android needs the NDK; `ANDROID_NDK_HOME` or the SDK `ndk/` folder). A launch that leaves capture disabled deletes leftover artifacts, minidumps, and the breadcrumb file. `Sanitizer` runs on the crash message, managed stack, and breadcrumb text before export.
+`CaptureMinidumps` writes a minidump beside the artifact, capped by `MaxMinidumpBytes` (default 4 MiB, maximum 32 MiB). The dump stays on disk and is not embedded in the OTLP payload. It is Windows-only. macOS, iOS, and Android players record `SIGSEGV`, `SIGBUS`, `SIGABRT`, `SIGILL`, and `SIGFPE` through the native helper in `Plugins/` (`libunimetry_crash` on macOS and Android, a static library on iOS). `os.type` is `windows`, `darwin`, `ios`, or `android`. Run `native/crash/build.sh` to produce the plugin binaries (Android needs the NDK; `ANDROID_NDK_HOME` or the SDK `ndk/` folder). A launch that leaves capture disabled deletes leftover artifacts, minidumps, and the breadcrumb file. `Sanitizer` runs on the crash message, managed stack, and breadcrumb text before export.
 
 ## Traces, baggage, and metrics
 
@@ -262,7 +279,7 @@ UnimetryMetric.RecordHistogram(
 
 The offline queue is encrypted with AES-256-CBC and HMAC-SHA256. The key file is `persistentDataPath/unimetry/offline.key`, next to the queue, so this stops casual reading of `queue.json` and does not protect a copy of the whole directory.
 
-Create `Assets/Resources/UnimetrySettings.asset` from **Project Settings > Unimetry**. If `UNIMETRY_OTLP_ENDPOINT` is unset, startup loads that asset. The sample Collector in `samples/collector` forwards traces to Jaeger at `http://localhost:16686`. OpenUPM can publish this repo from the root `package.json` (`com.konnta0.unimetry`).
+Create `Assets/Resources/UnimetrySettings.asset` from **Project Settings > Unimetry**. If `UNIMETRY_OTLP_ENDPOINT` is unset, startup loads that asset. The sample Collector in `samples/collector` forwards traces to Jaeger at `http://localhost:16686`. OpenUPM should publish from `Packages/com.konnta0.unimetry` (`com.konnta0.unimetry`).
 
 ## Continuous integration
 

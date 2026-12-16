@@ -60,6 +60,6 @@ jobs:
           UNITY_LICENSING_SERVER: ${{ secrets.UNITY_LICENSING_SERVER }}
         with:
           unityVersion: 2021.3.12f1
-          projectPath: samples~/UnitySample
+          projectPath: samples/UnitySample
           testMode: editmode
           customParameters: -nographics

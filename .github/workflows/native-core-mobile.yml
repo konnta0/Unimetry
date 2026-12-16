@@ -42,11 +42,11 @@ jobs:
       - name: Build and validate platform
         env:
           UNIMETRY_REQUIRE_TOOLS: "1"
-        run: Native~/core/platform/check.sh "${{ matrix.check }}"
+        run: native/core/platform/check.sh "${{ matrix.check }}"
 
       - name: Upload target library
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-prefix }}-${{ matrix.platform }}
-          path: Native~/core/target/${{ matrix.target }}/release/${{ matrix.library }}
+          path: native/core/target/${{ matrix.target }}/release/${{ matrix.library }}
           if-no-files-found: error

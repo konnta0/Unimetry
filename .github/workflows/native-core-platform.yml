@@ -26,16 +26,16 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build the DLL
-        working-directory: Native~/core
+        working-directory: native/core
         run: cargo build --release
 
       - name: Validate packaged Windows x64 DLL and ABI exports
-        run: python Native~/core/platform/validate-windows.py Plugins/Windows/unimetry_core.dll --meta Plugins/Windows/unimetry_core.dll.meta
+        run: python native/core/platform/validate-windows.py Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll --meta Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll.meta
 
       - uses: ilammy/msvc-dev-cmd@v1
 
       - name: Load it and call the ABI
-        working-directory: Native~/core
+        working-directory: native/core
         shell: bash
         run: |
           expect_abi=$(sed -n 's/^pub const ABI_VERSION: u32 = \([0-9]*\);/\1/p' src/ffi.rs)
@@ -46,4 +46,4 @@ jobs:
           echo "EXPECT_ABI=$expect_abi"
           cl //nologo //O2 "//DEXPECT_ABI=$expect_abi" platform/smoke.c //Fe:smoke.exe
           ./smoke.exe target/release/unimetry_core.dll
-          ./smoke.exe ../../Plugins/Windows/unimetry_core.dll
+          ./smoke.exe ../../Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll
