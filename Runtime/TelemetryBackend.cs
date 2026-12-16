@@ -1,29 +1,22 @@
+using System;
+
 namespace Unimetry
 {
     /// <summary>
-    /// Selects which telemetry implementation <see cref="UnimetryClient.Initialize"/> uses.
-    /// Numeric values are stable for Unity serialization: do not reorder or renumber existing members.
+    /// Obsolete. Retained so Unity can deserialize historical <c>UnimetrySettings.Backend</c> values.
+    /// New code must use <see cref="UnimetryOptions.Enabled"/>.
+    /// Serialized meanings: 0/1 → enabled, 2 → disabled.
     /// </summary>
+    [Obsolete("Use UnimetryOptions.Enabled / UnimetrySettings.Enabled. Kept only for Unity serialization migration.")]
     public enum TelemetryBackend
     {
-        /// <summary>
-        /// Managed Unimetry runtime. Still the default shipping path until Native Core gates pass;
-        /// scheduled for removal after platform, compatibility, and performance verification.
-        /// </summary>
+        /// <summary>Historical Managed path (0). Maps to Enabled=true.</summary>
         Managed = 0,
 
-        /// <summary>
-        /// Rust Native Core (target long-term implementation). When the library or export worker
-        /// cannot start, <see cref="UnimetryClient"/> falls back to <see cref="NoOp"/> (not Managed)
-        /// and records <see cref="UnimetryClient.BackendFallbackReason"/>.
-        /// </summary>
+        /// <summary>Historical Native opt-in (1). Maps to Enabled=true.</summary>
         Native = 1,
 
-        /// <summary>
-        /// Telemetry disabled. Public APIs no-op without throwing so the game keeps running.
-        /// Used when Native init fails, when explicitly selected, or on platforms without a native core
-        /// (for example WebGL). Does not delete durable queue files.
-        /// </summary>
+        /// <summary>Historical off switch (2). Maps to Enabled=false.</summary>
         NoOp = 2,
     }
 }

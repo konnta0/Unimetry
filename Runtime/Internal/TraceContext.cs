@@ -26,15 +26,20 @@ namespace Unimetry.Internal
         }
 
         /// <summary>
-        /// Records finished spans through the native core instead of the managed queue.
+        /// Records finished spans through the native core.
         /// </summary>
-        public static void ConfigureNative(Func<ResourceSnapshot> provider = null)
+        public static void Configure(Func<ResourceSnapshot> provider = null)
         {
             spanRecorder = null;
             resourceProvider = provider;
             useNative = true;
             NativeRecordBridge.Activate();
         }
+
+        /// <summary>
+        /// Obsolete alias for <see cref="Configure"/>.
+        /// </summary>
+        public static void ConfigureNative(Func<ResourceSnapshot> provider = null) => Configure(provider);
 
         public static void Clear()
         {

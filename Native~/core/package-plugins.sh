@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Copy host (or named) unimetry_core build outputs into the UPM package Plugins/ tree.
+# Does not hand-write Unity .meta bodies: clones crash-helper PluginImporter metas with a new GUID.
+#
+# Usage:
+#   Native~/core/package-plugins.sh              # host library into Plugins/
+#   Native~/core/package-plugins.sh --build      # cargo build --release first
+#   Native~/core/package-plugins.sh --sample     # also copy into samples~/UnitySample/Assets/Plugins
+set -euo pipefail
+
+root="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+repo="$(CDPATH= cd -- "$root/../.." && pwd)"
+plugins="$repo/Plugins"
+do_build=0
+do_sample=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --build) do_build=1 ;;
+    --sample) do_sample=1 ;;
+    -h|--help)
+      sed -n '2,12p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $arg" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "$do_build" -eq 1 ]]; then
+  (cd "$root" && cargo build --release)
+fi
+
+new_guid() {
+  if command -v uuidgen >/dev/null 2>&1; then
+    uuidgen | tr '[:upper:]' '[:lower:]' | tr -d '-'
+  else
+    python3 -c 'import uuid; print(uuid.uuid4().hex)'
+  fi
+}
+
+write_meta_from_template() {
+  local template="$1"
+  local dest="$2"
+  local guid
+  guid="$(new_guid)"
+  if [[ ! -f "$template" ]]; then
+    echo "Missing meta template: $template" >&2
+    exit 1
+  fi
+  awk -v g="$guid" '
+    BEGIN { done=0 }
+    /^guid: / && !done { print "guid: " g; done=1; next }
+    { print }
+  ' "$template" >"$dest"
+}
+
+install_file() {
+  local src="$1"
+  local dest_dir="$2"
+  local dest_name="$3"
+  local meta_template="$4"
+  if [[ ! -f "$src" ]]; then
+    echo "Skip (missing build output): $src" >&2
+    return 1
+  fi
+  mkdir -p "$dest_dir"
+  cp -f "$src" "$dest_dir/$dest_name"
+  if [[ "$(uname -s)" == "Darwin" ]] && [[ "$dest_name" == *.dylib ]]; then
+    strip -x "$dest_dir/$dest_name" 2>/dev/null || true
+  fi
+  write_meta_from_template "$meta_template" "$dest_dir/$dest_name.meta"
+  echo "Installed $dest_dir/$dest_name ($(wc -c <"$dest_dir/$dest_name") bytes)"
+  return 0
+}
+
+host="$(uname -s)"
+installed=0
+
+case "$host" in
+  Darwin)
+    if install_file \
+      "$root/target/release/libunimetry_core.dylib" \
+      "$plugins/macOS" \
+      "libunimetry_core.dylib" \
+      "$plugins/macOS/libunimetry_crash.dylib.meta"; then
+      installed=1
+    fi
+    ;;
+  Linux)
+    mkdir -p "$plugins/Linux"
+    # Linux uses a Standalone Linux meta shaped like macOS Editor+Standalone when present.
+    if [[ -f "$plugins/macOS/libunimetry_crash.dylib.meta" ]]; then
+      if install_file \
+        "$root/target/release/libunimetry_core.so" \
+        "$plugins/Linux" \
+        "libunimetry_core.so" \
+        "$plugins/macOS/libunimetry_crash.dylib.meta"; then
+        installed=1
+      fi
+    fi
+    ;;
+  MINGW*|MSYS*|CYGWIN*|Windows_NT)
+    mkdir -p "$plugins/Windows"
+    if install_file \
+      "$root/target/release/unimetry_core.dll" \
+      "$plugins/Windows" \
+      "unimetry_core.dll" \
+      "$plugins/macOS/libunimetry_crash.dylib.meta"; then
+      installed=1
+    fi
+    ;;
+  *)
+    echo "Unsupported host for package-plugins: $host" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$installed" -ne 1 ]]; then
+  echo "No unimetry_core library was installed. Run with --build after a successful cargo build --release." >&2
+  exit 1
+fi
+
+if [[ "$do_sample" -eq 1 ]]; then
+  sample_plugins="$repo/samples~/UnitySample/Assets/Plugins"
+  case "$host" in
+    Darwin)
+      mkdir -p "$sample_plugins/macOS"
+      cp -f "$plugins/macOS/libunimetry_core.dylib" "$sample_plugins/macOS/"
+      ;;
+  esac
+  echo "Also copied into sample Plugins (gitignored)."
+fi
+
+echo "Done. Open the Unity project once so PluginImporter settings can be refined if needed."

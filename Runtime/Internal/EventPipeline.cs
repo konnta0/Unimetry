@@ -2,29 +2,25 @@ namespace Unimetry.Internal
 {
     internal static class EventPipeline
     {
-        private static volatile EventBuffer buffer;
         private static volatile UnimetryLogWriter writer;
+        private static volatile EventBuffer mirrorBuffer;
         private static volatile bool useNative;
 
-        public static void Configure(EventBuffer nextBuffer, UnimetryLogWriter nextWriter, bool captureEvents)
-        {
-            useNative = false;
-            buffer = nextBuffer;
-            writer = nextWriter;
-            UnimetryEvent.EventEnabled = captureEvents && nextBuffer != null ? 1 : 0;
-        }
-
         /// <summary>
-        /// Routes finished events to the native core. Call only after native init succeeds.
-        /// Does not write the managed <see cref="EventBuffer"/> (no dual send).
+        /// Configures event capture. Live export uses Native when <paramref name="useNativeCore"/> is true.
+        /// <paramref name="mirror"/> is an optional in-process buffer for EditMode assertions / diagnostics.
         /// </summary>
-        public static void ConfigureNative(UnimetryLogWriter nextWriter, bool captureEvents)
+        public static void Configure(
+            UnimetryLogWriter nextWriter,
+            bool captureEvents,
+            bool useNativeCore = true,
+            EventBuffer mirror = null)
         {
-            buffer = null;
-            useNative = captureEvents;
             writer = nextWriter;
-            UnimetryEvent.EventEnabled = captureEvents ? 1 : 0;
-            if (captureEvents)
+            mirrorBuffer = mirror;
+            useNative = captureEvents && useNativeCore;
+            UnimetryEvent.EventEnabled = captureEvents && (useNativeCore || mirror != null) ? 1 : 0;
+            if (useNative)
             {
                 NativeRecordBridge.Activate();
             }
@@ -36,13 +32,11 @@ namespace Unimetry.Internal
             {
                 NativeRecordBridge.EmitEvent(handle, endUnixNano);
             }
-            else
+
+            var mirror = mirrorBuffer;
+            if (mirror != null && handle != null)
             {
-                var activeBuffer = buffer;
-                if (activeBuffer != null && handle != null)
-                {
-                    activeBuffer.WriteHandle(handle, endUnixNano);
-                }
+                mirror.WriteHandle(handle, endUnixNano);
             }
 
             var logWriter = writer;
@@ -68,13 +62,11 @@ namespace Unimetry.Internal
             {
                 NativeRecordBridge.EmitEventPoint(name, unixNano, severity);
             }
-            else
+
+            var mirror = mirrorBuffer;
+            if (mirror != null)
             {
-                var activeBuffer = buffer;
-                if (activeBuffer != null)
-                {
-                    activeBuffer.WritePoint(name, unixNano, severity);
-                }
+                mirror.WritePoint(name, unixNano, severity);
             }
 
             var logWriter = writer;
@@ -100,26 +92,26 @@ namespace Unimetry.Internal
 
         public static ResourceSnapshot CaptureResource()
         {
-            return buffer?.CaptureResource();
+            return mirrorBuffer?.CaptureResource();
         }
 
         public static int CopyPending(EventRecord[] destination)
         {
-            var activeBuffer = buffer;
-            if (activeBuffer == null || destination == null)
+            var mirror = mirrorBuffer;
+            if (mirror == null || destination == null)
             {
                 return 0;
             }
 
-            return activeBuffer.CopyOldest(destination);
+            return mirror.CopyOldest(destination);
         }
 
         public static int DroppedCount
         {
             get
             {
-                var activeBuffer = buffer;
-                return activeBuffer == null ? 0 : activeBuffer.Dropped;
+                var mirror = mirrorBuffer;
+                return mirror == null ? 0 : mirror.Dropped;
             }
         }
     }

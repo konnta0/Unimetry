@@ -4,24 +4,18 @@ Performance targets and Release numbers live in `BENCHMARKS.md`. Distribution ru
 
 ## Product direction (unification)
 
-Unimetry converges on **Rust Native Core** as the only long-term implementation. Managed / Native dual backends are temporary scaffolding, not a permanent product shape.
+Unimetry uses **Rust Native Core** as the sole live telemetry implementation. Callers control **enable / disable only**. Diagnostics expose whether the SDK initialized and **why** telemetry is inactive.
 
-**Final public surface (after gates):** callers control **enable / disable only**. Internal backend selection is not a product API. Diagnostics remain so callers can see whether the SDK initialized and **why** telemetry is disabled.
-
-**Migration public surface (today):** `TelemetryBackend` (`Managed` / `Native` / `NoOp`), `UnimetryOptions.Backend`, `UnimetrySettings.Backend`, plus `UnimetryClient.IsInitialized` / `ActiveBackend` / `BackendFallbackReason`.
+**Public surface:** `UnimetryOptions.Enabled` / `UnimetrySettings.Enabled`, plus `UnimetryClient.IsInitialized` / `IsTelemetryActive` / `DisableReason` (obsolete alias: `BackendFallbackReason`). Historical `TelemetryBackend` is obsolete and retained only for Unity serialization migration (0/1 → enabled, 2 → disabled).
 
 | Rule | Policy |
 | --- | --- |
-| End state | Single Native Record / Export pipeline; public API is enable/disable + disable reason |
-| Init failure | Telemetry **No-op** — game continues; APIs no-op; do not throw; do **not** fall back to Managed |
-| Managed fallback | **Abolished for Native failures.** Explicit `Backend = Managed` remains until Managed code is deleted after gates |
-| Dual-only abstractions | Do **not** add interfaces or layers solely to keep two backends alive |
-| Durable data | Never delete unsent managed or native queue files on switch / failure |
-| WebGL / no-native platforms | **NoOp** (document in `DISTRIBUTION.md`). Do not keep Managed as a WebGL-only backend |
-| Managed deletion | Only after feature parity, platform device verification, package shipping, public-API perf regression, and ActivitySource re-check via Public API — then delete Managed, `TelemetryBackend`, Backend settings, and dual-only branches; migrate serialized settings safely |
-| Held work | Development GC.Alloc re-verification and durable-queue failure-matrix expansion remain **on hold** |
-
-Enum stability during migration: `Managed = 0`, `Native = 1`, `NoOp = 2` — **do not renumber**. Serialized `0` keeps meaning Managed until Managed is removed.
+| Live path | Single Native Record / Export pipeline; failure → NoOp (not Managed) |
+| Init failure | Telemetry **No-op** — game continues; APIs no-op; do not throw |
+| Durable data | Never delete unsent UMQ1 or native queue files on NoOp / upgrade |
+| WebGL / no-native platforms | **NoOp** (`DISTRIBUTION.md`) |
+| Native disk | **Plaintext** formal decision; encryption is a separate issue |
+| Held work | Development GC.Alloc re-verification and durable-queue failure-matrix expansion remain **on hold**; device IL2CPP / ActivitySource re-measure stay manual gates |
 
 ## Status
 
@@ -36,11 +30,13 @@ Enum stability during migration: `Managed = 0`, `Native = 1`, `NoOp = 2` — **d
 | Disk full / oversize / write reject | P0 | Done | `push_rejects_when_batch_exceeds_budget`, drop-oldest |
 | Shutdown during export | P0 | Done | `stop_while_exporting_joins_without_deadlock` |
 | Platform matrix vocabulary | P0 | Done | BUILD-ONLY ≠ runtime verified |
-| Native fail → NoOp (not Managed) | P0 | Done | `TelemetryBackend.NoOp`, client init |
+| Native fail → NoOp (not Managed) | P0 | Done | `IsTelemetryActive` / `DisableReason`, client init |
 | Domain reload native shutdown | P0 | Done | `NativeCoreDomainReload` |
-| Native metrics/spans/error-logs (opt-in) | P0 | Done | Public API on Native success |
+| Native metrics/spans/error-logs | P0 | Done | Public API on Native success |
 | Events Native FFI | P0 | Done | `unimetry_event_emit` + `FLAG_EVENT` on log arena (ABI 6); Dispose/Write → one FFI |
-| Persistence path policy (no delete) | P0 | Defined | `NativePersistence`; UMQ1→ACK migrator pending |
+| Persistence path policy (no delete) | P0 | Done | `NativePersistence`; `Umq1Migrator` |
+| Package ships `unimetry_core` | P0 | Done | `package-plugins.sh` + validate-package |
+| Managed live path deleted | P0 | Done | Enabled/NoOp only; obsolete `TelemetryBackend` for serialize |
 | ActivitySource comparison | P2 | Charts done; **re-verify via Public API** pending | `results/activity-source/charts/` |
 | 4-thread scalability | P1 | Deferred | Target kept; no optimize now |
 
@@ -60,15 +56,9 @@ Export: OTLP JSON logs encoder emits `eventName`, start/observed times, `unimetr
 
 ### C# wiring
 
-1. `EventPipeline.ConfigureNative(...)` at Native init (same pattern as metrics/spans).
+1. `EventPipeline.Configure(...)` at Native init (optional EditMode mirror buffer for assertions).
 2. Weaver continues to emit `UnimetryEvent.Weave*`; complete still goes through `EventPipeline.Publish`.
-3. Native success path does **not** allocate or write `EventBuffer` (no dual send).
-
-### Acceptance before deleting `EventBuffer`
-
-- EditMode event tests pass with Native (library present) and NoOp (library absent).
-- IL2CPP Release public-API event frame cost does not regress past documented baselines.
-- Weaving sync/async smoke still green.
+3. Live Native success path does **not** write durable `EventBuffer` (mirror is test-only).
 
 ## Development GC.Alloc (IL2CPP Development)
 
@@ -120,31 +110,30 @@ Failure-matrix expansion beyond the above is **on hold**.
 
 | Rule | Behaviour |
 | --- | --- |
-| Paths | Managed: `unimetry/queue.json`, `events.json` (UMQ1). Native: `unimetry/native/export.queue` (ACK FIFO). Never the same file. |
-| Upgrade / switch / NoOp | Do **not** delete unsent data. |
-| Native active | Managed flusher may still drain legacy/crash `queue.json`; events/metrics/spans/logs use native export. UMQ1 migrator still pending before Managed deletion. |
+| Paths | Legacy UMQ1: `unimetry/queue.json`, `events.json`. Native: `unimetry/native/export.queue` (ACK FIFO). Never the same file. |
+| Upgrade / NoOp | Do **not** delete unsent data. |
+| Native active | Live signals use native export; `PersistentQueue` remains crash-ingest + UMQ1 drain only. |
 | NoOp after Native fail | Leave all queue files; next successful Native start resumes. |
-| Migrator | One-shot UMQ1 → send/ACK **pending** before Managed deletion. |
-| Native disk protection | Plaintext today — encryption (or explicit plaintext decision) before sole-Native ship. |
+| Migrator | **Done** — `Umq1Migrator` one-shot drain; marker only when both queues empty. |
+| Native disk protection | **Plaintext** (formal decision). Encryption tracked separately. |
 
 ## Phase 6 / unification gates
 
 | Gate | Status |
 | --- | --- |
-| Opt-in Native; default still Managed | Done (temporary) |
 | Native init/export failure → **NoOp** + reason | Done |
 | Domain reload / quit shuts down native | Done |
 | ACK durable queue | Done |
-| Native metrics/spans/error-logs via Public API | Done (opt-in) |
-| Native events + weaving (complete-at-Dispose FFI) | **Done** (ABI 6 `unimetry_event_emit`) |
-| Native `FlushAsync` waits on export worker | **Done** (ABI 7 `unimetry_export_flush`) |
-| UMQ1 migrator + disk encryption decision | **Pending** |
-| Package ships `unimetry_core` | **No** |
-| Device runtime beyond BUILD-ONLY | **Pending** |
-| Public-API IL2CPP Release regression | **Pending** |
-| ActivitySource re-verify via Public API | **Pending** |
-| Delete Managed + Backend public API; enable/disable only | **Blocked** until gates above |
-| Sole Native default (no Backend enum) | **Blocked** until Managed deletion gates |
+| Native metrics/spans/error-logs/events via Public API | Done |
+| Native `FlushAsync` waits on export worker | Done (ABI 7) |
+| UMQ1 migrator | **Done** |
+| Native disk plaintext decision | **Done** |
+| Package ships `unimetry_core` | **Done** (`package-plugins.sh` + validate) |
+| Delete Managed live path; enable/disable only | **Done** |
+| Release CI (multi-OS cargo + artifacts) | **Done** |
+| Device runtime beyond BUILD-ONLY | **Pending** (manual) |
+| Public-API IL2CPP Release regression | **Pending** (manual) |
+| ActivitySource re-verify via Public API | **Pending** (manual) |
 
 ## Rules
 

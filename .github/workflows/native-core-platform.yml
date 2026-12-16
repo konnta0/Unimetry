@@ -1,26 +1,45 @@
 name: Native core platform check
 
-# Manual only. Loads the native core on Windows and makes one C ABI round trip.
-# iOS (simulator) and the Android and iOS device builds are checked locally by
-# Native~/core/platform/check.sh. Full platform support is a later phase.
+# Windows ABI smoke on every PR/push. iOS simulator / Android / iOS device builds
+# remain local via Native~/core/platform/check.sh.
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Build the DLL
         working-directory: Native~/core
         run: cargo build --release
+
       - uses: ilammy/msvc-dev-cmd@v1
+
       - name: Load it and call the ABI
         working-directory: Native~/core
-        shell: cmd
+        shell: bash
         run: |
-          cl /nologo /O2 /DEXPECT_ABI=3 platform\smoke.c /Fe:smoke.exe
-          smoke.exe target\release\unimetry_core.dll
+          expect_abi=$(sed -n 's/^pub const ABI_VERSION: u32 = \([0-9]*\);/\1/p' src/ffi.rs)
+          if [[ -z "$expect_abi" ]]; then
+            echo "Could not read ABI_VERSION from src/ffi.rs" >&2
+            exit 1
+          fi
+          echo "EXPECT_ABI=$expect_abi"
+          cl //nologo //O2 "//DEXPECT_ABI=$expect_abi" platform/smoke.c //Fe:smoke.exe
+          ./smoke.exe target/release/unimetry_core.dll

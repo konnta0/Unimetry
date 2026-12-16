@@ -480,13 +480,13 @@ Started:
 
 - ACK-based durable disk queue (`peek` + `ack_front`) except capacity drop
 - Opt-in Native: Public API metrics/spans/error-logs/events on success (`unimetry_event_emit`, ABI 6); `FlushAsync` waits on `unimetry_export_flush` (ABI 7)
-- Native init/export failure → `TelemetryBackend.NoOp` + reason (not Managed fallback)
+- Native init/export failure → NoOp + `DisableReason` (not Managed fallback)
 - Domain reload / quit shuts down native
 - Persistence paths separated; durable files not deleted on NoOp
 - ActivitySource charts labeled Unimetry (`results/activity-source/charts/`)
 - BUILD-ONLY ≠ runtime verified
 
-Still open before deleting Managed / sole-Native ship: UMQ1 migrator, disk encryption decision, package `unimetry_core`, device runtime past BUILD-ONLY, public-API IL2CPP Release regression (incl. events), ActivitySource re-verify via Public API. Development GC.Alloc re-measure and durable failure-matrix expansion remain **on hold**.
+Sole-Native ship gates done for migrator, plaintext disk decision, package `unimetry_core`, and Managed live-path deletion. Still open (manual): device runtime past BUILD-ONLY, public-API IL2CPP Release regression (incl. events), ActivitySource re-verify via Public API. Development GC.Alloc re-measure and durable failure-matrix expansion remain **on hold**.
 
 4-thread target is kept without further optimization for now.
 

@@ -618,6 +618,16 @@ namespace Unimetry.Tests
             }
 
             UnimetryClient.Initialize(options);
+
+            // Mirror buffer keeps EditMode assertions working with or without unimetry_core.
+            var mirror = captureEvents
+                ? new EventBuffer(maxEventBuffer, new ResourceState(options), sanitizer)
+                : null;
+            EventPipeline.Configure(
+                options.LogWriter,
+                captureEvents,
+                useNativeCore: UnimetryClient.IsTelemetryActive,
+                mirror: mirror);
         }
 
         private static EventRecord[] Copy()

@@ -11,12 +11,22 @@ namespace Unimetry
     public sealed class UnimetrySettings : ScriptableObject
     {
         /// <summary>
-        /// Temporary migration selector. Leave as <see cref="TelemetryBackend.Managed"/> (serialized 0)
-        /// for shipping builds until Native Core gates pass. <see cref="TelemetryBackend.Native"/> is
-        /// opt-in; init or export failure becomes <see cref="TelemetryBackend.NoOp"/> (not Managed).
-        /// This field is not part of the long-term public surface (enable/disable only).
+        /// When false, Unimetry initializes as a no-op. When true, Native Core is used.
         /// </summary>
-        public TelemetryBackend Backend = TelemetryBackend.Managed;
+        public bool Enabled = true;
+
+        /// <summary>
+        /// Legacy Backend field kept for Unity serialization migration only (0/1 → Enabled, 2 → disabled).
+        /// </summary>
+#pragma warning disable CS0618 // TelemetryBackend retained for Unity serialization only.
+        [SerializeField]
+        [HideInInspector]
+        private TelemetryBackend Backend = TelemetryBackend.Managed;
+#pragma warning restore CS0618
+
+        [SerializeField]
+        [HideInInspector]
+        private bool backendMigrationApplied;
 
         /// <summary>OTLP/HTTP base endpoint.</summary>
         public string Endpoint = string.Empty;
@@ -57,13 +67,26 @@ namespace Unimetry
         /// <summary>Maximum number of unique attributes retained for each metric measurement.</summary>
         public int MaxAttributes = 4;
 
+        private void OnEnable()
+        {
+            ApplyBackendMigration();
+        }
+
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            ApplyBackendMigration();
+        }
+#endif
+
         /// <summary>Builds runtime options from this asset.</summary>
         /// <returns>Options ready for <see cref="UnimetryClient.Initialize"/>.</returns>
         public UnimetryOptions ToOptions()
         {
+            ApplyBackendMigration();
             return new UnimetryOptions
             {
-                Backend = Backend,
+                Enabled = Enabled,
                 Endpoint = Endpoint ?? string.Empty,
                 ServiceName = string.IsNullOrWhiteSpace(ServiceName) ? "unity-app" : ServiceName,
                 ServiceVersion = ServiceVersion ?? string.Empty,
@@ -78,6 +101,21 @@ namespace Unimetry
                 MaxInstruments = MaxInstruments,
                 MaxAttributes = MaxAttributes,
             };
+        }
+
+        private void ApplyBackendMigration()
+        {
+            if (backendMigrationApplied)
+            {
+                return;
+            }
+
+            // Old assets: Backend 0/1 → enabled; Backend 2 (NoOp) → disabled.
+            // New assets default Backend=Managed(0) with Enabled=true; applying once is a no-op.
+#pragma warning disable CS0618
+            Enabled = Backend != TelemetryBackend.NoOp;
+#pragma warning restore CS0618
+            backendMigrationApplied = true;
         }
     }
 }

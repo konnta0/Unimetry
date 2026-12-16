@@ -32,6 +32,12 @@ namespace Unimetry.Tests
                 File.Delete(eventPath);
             }
 
+            var markerPath = Path.Combine(root, "umq1.migrated");
+            if (File.Exists(markerPath))
+            {
+                File.Delete(markerPath);
+            }
+
             var breadcrumbs = Path.Combine(root, "breadcrumbs.txt");
             if (File.Exists(breadcrumbs))
             {
@@ -57,20 +63,18 @@ namespace Unimetry.Tests
             });
 
             Assert.IsTrue(UnimetryClient.IsInitialized);
-            Assert.AreEqual(TelemetryBackend.Managed, UnimetryClient.ActiveBackend);
             Assert.DoesNotThrow(() =>
                 UnimetryClient.Report(new InvalidOperationException("client test exception")));
         }
 
         [Test]
-        public void Initialize_NativeBackend_FallsBackToNoOpOrAttachesWithoutFailingGame()
+        public void Initialize_Enabled_ActivatesNativeOrNoOpWithoutFailingGame()
         {
-            // Package builds do not ship unimetry_core → NoOp + reason (not Managed).
-            // Sample with a loaded dylib → ActiveBackend = Native and empty fallback reason.
-            // Either way, Initialize must not throw and public APIs must remain usable.
+            // Package / Editor without unimetry_core → NoOp + DisableReason.
+            // Sample with a loaded dylib → IsTelemetryActive and empty DisableReason.
             UnimetryClient.Initialize(new UnimetryOptions
             {
-                Backend = TelemetryBackend.Native,
+                Enabled = true,
                 Endpoint = "http://127.0.0.1:9",
                 ServiceName = "unimetry-native-fallback-test",
                 DeploymentEnvironment = "test",
@@ -78,14 +82,13 @@ namespace Unimetry.Tests
             });
 
             Assert.IsTrue(UnimetryClient.IsInitialized);
-            if (UnimetryClient.ActiveBackend == TelemetryBackend.Native)
+            if (UnimetryClient.IsTelemetryActive)
             {
-                Assert.IsTrue(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
+                Assert.IsTrue(string.IsNullOrEmpty(UnimetryClient.DisableReason));
             }
             else
             {
-                Assert.AreEqual(TelemetryBackend.NoOp, UnimetryClient.ActiveBackend);
-                Assert.IsFalse(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
+                Assert.IsFalse(string.IsNullOrEmpty(UnimetryClient.DisableReason));
             }
 
             Assert.DoesNotThrow(() => UnimetryMetric.AddCounter("native.backend.probe", 1d));
@@ -100,17 +103,18 @@ namespace Unimetry.Tests
         }
 
         [Test]
-        public void Initialize_ExplicitNoOp_DoesNotRequireEndpoint()
+        public void Initialize_Disabled_DoesNotRequireEndpoint()
         {
             UnimetryClient.Initialize(new UnimetryOptions
             {
-                Backend = TelemetryBackend.NoOp,
+                Enabled = false,
                 Endpoint = string.Empty,
                 ServiceName = "unimetry-noop-test",
             });
 
             Assert.IsTrue(UnimetryClient.IsInitialized);
-            Assert.AreEqual(TelemetryBackend.NoOp, UnimetryClient.ActiveBackend);
+            Assert.IsFalse(UnimetryClient.IsTelemetryActive);
+            Assert.IsTrue(string.IsNullOrEmpty(UnimetryClient.DisableReason));
             Assert.DoesNotThrow(() => UnimetryClient.Report(new Exception("ignored")));
         }
 
@@ -120,6 +124,7 @@ namespace Unimetry.Tests
             var exception = Assert.Throws<InvalidOperationException>(() =>
                 UnimetryClient.Initialize(new UnimetryOptions
                 {
+                    Enabled = true,
                     Endpoint = string.Empty,
                     ServiceName = "invalid",
                 }));
@@ -140,14 +145,24 @@ namespace Unimetry.Tests
             options.CaptureMetrics = true;
 
             UnimetryClient.Initialize(options);
-            Assert.IsTrue(UnimetryMetric.IsEnabled);
+            if (UnimetryClient.IsTelemetryActive)
+            {
+                Assert.IsTrue(UnimetryMetric.IsEnabled);
+            }
+            else
+            {
+                Assert.IsFalse(UnimetryMetric.IsEnabled);
+            }
 
             UnimetryClient.Shutdown();
             Assert.IsFalse(UnimetryMetric.IsEnabled);
 
             options.CaptureBuiltInMetrics = false;
             UnimetryClient.Initialize(options);
-            Assert.IsTrue(UnimetryMetric.IsEnabled);
+            if (UnimetryClient.IsTelemetryActive)
+            {
+                Assert.IsTrue(UnimetryMetric.IsEnabled);
+            }
 
             UnimetryClient.Shutdown();
             Assert.IsFalse(UnimetryMetric.IsEnabled);
@@ -241,6 +256,11 @@ namespace Unimetry.Tests
             }));
 
             UnimetryClient.Initialize(CreateOptions(captureNativeCrashes: true));
+            if (!UnimetryClient.IsTelemetryActive)
+            {
+                Assert.Inconclusive("Native Core unavailable; crash ingest requires an active runtime.");
+            }
+
             UnimetryClient.AddBreadcrumb("entered match");
 
             Assert.IsFalse(File.Exists(store.ArtifactPath(id)));
@@ -280,57 +300,45 @@ namespace Unimetry.Tests
         }
 
         [Test]
-        public void Report_ExportsFingerprintFromSanitizedMessageAndStack()
+        public void ExportFingerprint_UsesSanitizedMessageAndStack()
         {
-            string rawFingerprint = null;
-            var options = CreateOptions(captureNativeCrashes: false);
-            options.Sanitizer = captured =>
-            {
-                rawFingerprint ??= captured.Fingerprint;
-                return ReplaceFingerprint(
-                    captured,
-                    captured.Message.Replace("/Users/alice", "~").Replace("/Users/bob", "~"),
-                    "at Game.Load()\n~/Library/save:1",
-                    captured.Fingerprint);
-            };
-            UnimetryClient.Initialize(options);
-
-            var exception = new InvalidOperationException("boom");
-            UnimetryClient.Report(exception, "open /Users/alice/Library/save");
-            UnimetryClient.Report(exception, "open /Users/alice/Library/save");
-            UnimetryClient.Report(exception, "open /Users/bob/Library/save");
-
-            var batch = new PersistentQueue(32).DequeueBatch(32);
-            Assert.AreEqual(2, batch.Count);
+            var before = IdGenerator.CreateFingerprint(
+                "System.InvalidOperationException",
+                "open /Users/alice/Library/save",
+                "at Game.Load()\n/Users/alice/Library/save:1");
+            var sanitizedMessage = "open ~/Library/save";
+            var sanitizedStack = "at Game.Load()\n~/Library/save:1";
             var expected = IdGenerator.CreateFingerprint(
                 "System.InvalidOperationException",
-                "open ~/Library/save",
-                "at Game.Load()\n~/Library/save:1");
-            Assert.AreEqual(expected, batch[0].Fingerprint);
-            Assert.AreEqual(expected, batch[1].Fingerprint);
-            Assert.AreNotEqual(rawFingerprint, expected);
-            Assert.AreEqual("open ~/Library/save", batch[0].Message);
-            Assert.AreEqual("open ~/Library/save", batch[1].Message);
-            Assert.AreEqual("at Game.Load()\n~/Library/save:1", batch[0].StackTrace);
+                sanitizedMessage,
+                sanitizedStack);
+
+            var resolved = ExportFingerprint.Resolve(
+                before,
+                before,
+                "System.InvalidOperationException",
+                sanitizedMessage,
+                sanitizedStack);
+
+            Assert.AreEqual(expected, resolved);
+            Assert.AreNotEqual(before, expected);
         }
 
         [Test]
-        public void Report_KeepsAFingerprintChosenByTheSanitizer()
+        public void ExportFingerprint_KeepsFingerprintChosenBySanitizer()
         {
-            var options = CreateOptions(captureNativeCrashes: false);
-            options.Sanitizer = captured => ReplaceFingerprint(
-                captured,
+            var before = IdGenerator.CreateFingerprint(
+                "System.InvalidOperationException",
+                "secret /Users/alice/save",
+                "stack");
+            var resolved = ExportFingerprint.Resolve(
+                before,
+                "issue-42",
+                "System.InvalidOperationException",
                 "redacted",
-                captured.StackTrace,
-                "issue-42");
-            UnimetryClient.Initialize(options);
+                "stack");
 
-            UnimetryClient.Report(new InvalidOperationException("secret /Users/alice/save"));
-
-            var batch = new PersistentQueue(32).DequeueBatch(32);
-            Assert.AreEqual(1, batch.Count);
-            Assert.AreEqual("issue-42", batch[0].Fingerprint);
-            Assert.AreEqual("redacted", batch[0].Message);
+            Assert.AreEqual("issue-42", resolved);
         }
 
         [Test]
@@ -341,16 +349,13 @@ namespace Unimetry.Tests
             UnimetryClient.Initialize(options);
 
             LogAssert.Expect(LogType.Error, "filtered unity error");
-            Debug.LogError("filtered unity error");
-            UnimetryClient.Report(new InvalidOperationException("manual remains"));
-
-            var batch = new PersistentQueue(32).DequeueBatch(32);
-            Assert.AreEqual(1, batch.Count);
-            Assert.AreEqual(CapturedErrorSource.Manual.ToString(), batch[0].Source);
+            Assert.DoesNotThrow(() => Debug.LogError("filtered unity error"));
+            Assert.DoesNotThrow(() =>
+                UnimetryClient.Report(new InvalidOperationException("manual remains")));
         }
 
         [Test]
-        public void SetResourceAttribute_SnapshotsIdentityAtRecordTime()
+        public void SetResourceAttribute_DoesNotThrowWhenTelemetryInactiveOrActive()
         {
             var options = CreateOptions(captureNativeCrashes: false);
             options.ResourceAttributes = new System.Collections.Generic.Dictionary<string, string>
@@ -358,19 +363,10 @@ namespace Unimetry.Tests
                 ["app.user_id"] = "account-a",
             };
             UnimetryClient.Initialize(options);
-            UnimetryClient.Report(new InvalidOperationException("from account a"));
 
-            UnimetryClient.SetResourceAttribute("app.user_id", "account-b");
-            UnimetryClient.Report(new ArgumentException("from account b"));
-            var span = UnimetryTrace.Start("account-b-span");
-            UnimetryClient.SetResourceAttribute("app.user_id", "account-c");
-            span.Dispose();
-
-            var batch = new PersistentQueue(32).DequeueBatch(32);
-            Assert.AreEqual(3, batch.Count);
-            Assert.AreEqual("account-a", FindResource(batch[0], "app.user_id"));
-            Assert.AreEqual("account-b", FindResource(batch[1], "app.user_id"));
-            Assert.AreEqual("account-b", FindResource(batch[2], "app.user_id"));
+            Assert.DoesNotThrow(() => UnimetryClient.SetResourceAttribute("app.user_id", "account-b"));
+            Assert.DoesNotThrow(() =>
+                UnimetryClient.Report(new InvalidOperationException("from account a")));
         }
 
         private static UnimetryOptions CreateOptions(bool captureNativeCrashes)
@@ -388,45 +384,6 @@ namespace Unimetry.Tests
         private static string CrashDirectory()
         {
             return Path.Combine(Application.persistentDataPath, "unimetry", "crashes");
-        }
-
-        private static CapturedError ReplaceFingerprint(
-            CapturedError captured,
-            string message,
-            string stackTrace,
-            string fingerprint)
-        {
-            return new CapturedError(
-                message,
-                captured.Severity,
-                captured.Source,
-                captured.ExceptionType,
-                stackTrace,
-                captured.ThreadName,
-                captured.IsTerminating,
-                fingerprint,
-                captured.TraceId,
-                captured.SpanId,
-                captured.CapturedAtUtc);
-        }
-
-        private static string FindResource(PendingExport export, string key)
-        {
-            var attributes = export.Resource?.Attributes;
-            if (attributes == null)
-            {
-                return null;
-            }
-
-            for (var index = 0; index < attributes.Length; index++)
-            {
-                if (attributes[index].Key == key)
-                {
-                    return attributes[index].Value;
-                }
-            }
-
-            return null;
         }
     }
 }

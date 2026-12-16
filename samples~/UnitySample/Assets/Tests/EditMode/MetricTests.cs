@@ -9,7 +9,7 @@ namespace Unimetry.Tests
         [TearDown]
         public void TearDown()
         {
-            MetricPipeline.Configure(null, false);
+            MetricPipeline.Configure(false);
         }
 
         [Test]
@@ -55,12 +55,10 @@ namespace Unimetry.Tests
         public void Counter_AggregatesPositiveDeltasAndResetsAfterCollect()
         {
             var buffer = new MetricBuffer(100);
-            MetricPipeline.Configure(buffer, true);
-
-            UnimetryMetric.AddCounter("game.match.started", 2, "{match}");
-            UnimetryMetric.AddCounter("game.match.started", 3, "{match}");
-            UnimetryMetric.AddCounter("game.match.started", 0, "{match}");
-            UnimetryMetric.AddCounter("game.match.started", -1, "{match}");
+            buffer.AddCounter("game.match.started", 2, "{match}");
+            buffer.AddCounter("game.match.started", 3, "{match}");
+            buffer.AddCounter("game.match.started", 0, "{match}");
+            buffer.AddCounter("game.match.started", -1, "{match}");
 
             var batch = buffer.Collect(200);
             var metric = Find(batch, "game.match.started");
@@ -135,25 +133,33 @@ namespace Unimetry.Tests
         public void Attributes_AreOrderIndependentAndCreateSeparateSeries()
         {
             var buffer = new MetricBuffer(100);
-            MetricPipeline.Configure(buffer, true);
-            UnimetryMetric.AddCounter(
+            buffer.AddCounter(
                 "game.match.started",
                 2,
                 null,
-                new MetricAttribute("region", "jp"),
-                new MetricAttribute("ranked", true));
-            UnimetryMetric.AddCounter(
+                new[]
+                {
+                    new MetricAttribute("region", "jp"),
+                    new MetricAttribute("ranked", true),
+                });
+            buffer.AddCounter(
                 "game.match.started",
                 3,
                 null,
-                new MetricAttribute("ranked", true),
-                new MetricAttribute("region", "jp"));
-            UnimetryMetric.AddCounter(
+                new[]
+                {
+                    new MetricAttribute("ranked", true),
+                    new MetricAttribute("region", "jp"),
+                });
+            buffer.AddCounter(
                 "game.match.started",
                 4,
                 null,
-                new MetricAttribute("region", "us"),
-                new MetricAttribute("ranked", true));
+                new[]
+                {
+                    new MetricAttribute("region", "us"),
+                    new MetricAttribute("ranked", true),
+                });
 
             var batch = buffer.Collect(200);
             Assert.AreEqual(2, batch.Metrics.Count);

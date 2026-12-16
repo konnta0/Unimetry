@@ -4,22 +4,13 @@ namespace Unimetry.Internal
 {
     internal static class MetricPipeline
     {
-        private static volatile MetricBuffer buffer;
         private static volatile bool useNative;
 
-        public static void Configure(MetricBuffer nextBuffer, bool captureMetrics)
-        {
-            useNative = false;
-            buffer = nextBuffer;
-            UnimetryMetric.MetricEnabled = captureMetrics && nextBuffer != null ? 1 : 0;
-        }
-
         /// <summary>
-        /// Routes metric recording to the native core. Call only after native init succeeds.
+        /// Routes metric recording to the native core when <paramref name="captureMetrics"/> is true.
         /// </summary>
-        public static void ConfigureNative(bool captureMetrics)
+        public static void Configure(bool captureMetrics)
         {
-            buffer = null;
             useNative = captureMetrics;
             UnimetryMetric.MetricEnabled = captureMetrics ? 1 : 0;
             if (captureMetrics)
@@ -34,10 +25,7 @@ namespace Unimetry.Internal
             if (useNative)
             {
                 NativeRecordBridge.AddCounter(name, delta, unit, attributes);
-                return;
             }
-
-            buffer?.AddCounter(name, delta, unit, attributes);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -46,10 +34,7 @@ namespace Unimetry.Internal
             if (useNative)
             {
                 NativeRecordBridge.AddUpDownCounter(name, delta, unit, attributes);
-                return;
             }
-
-            buffer?.AddUpDownCounter(name, delta, unit, attributes);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -58,10 +43,7 @@ namespace Unimetry.Internal
             if (useNative)
             {
                 NativeRecordBridge.RecordGauge(name, value, unit, attributes);
-                return;
             }
-
-            buffer?.RecordGauge(name, value, unit, attributes);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -70,10 +52,7 @@ namespace Unimetry.Internal
             if (useNative)
             {
                 NativeRecordBridge.RecordHistogram(name, value, unit, attributes);
-                return;
             }
-
-            buffer?.RecordHistogram(name, value, unit, attributes);
         }
     }
 }

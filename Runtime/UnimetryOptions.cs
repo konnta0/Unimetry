@@ -9,12 +9,11 @@ namespace Unimetry
     public sealed class UnimetryOptions
     {
         /// <summary>
-        /// Telemetry implementation. Defaults to <see cref="TelemetryBackend.Managed"/> (temporary until
-        /// Native Core is the sole shipping path). <see cref="TelemetryBackend.Native"/> uses the Rust core;
-        /// init or export failure falls back to <see cref="TelemetryBackend.NoOp"/> so the game continues.
-        /// Enum numeric values are stable for Unity serialization.
+        /// When false, <see cref="UnimetryClient.Initialize"/> activates a no-op session (public APIs
+        /// do nothing, game continues). When true, Native Core is started; init or export failure
+        /// also becomes no-op with <see cref="UnimetryClient.DisableReason"/> set.
         /// </summary>
-        public TelemetryBackend Backend { get; set; } = TelemetryBackend.Managed;
+        public bool Enabled { get; set; } = true;
 
         /// <summary>
         /// OTLP/HTTP base endpoint, for example <c>https://collector.example.com:4318</c>.
@@ -194,7 +193,7 @@ namespace Unimetry
 
         internal void Validate()
         {
-            if (Backend != TelemetryBackend.NoOp && string.IsNullOrWhiteSpace(Endpoint))
+            if (Enabled && string.IsNullOrWhiteSpace(Endpoint))
             {
                 throw new InvalidOperationException("Unimetry endpoint must be configured.");
             }

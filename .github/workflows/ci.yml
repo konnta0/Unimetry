@@ -42,3 +42,37 @@ jobs:
 
       - name: Build
         run: dotnet build samples~/Aspire/Unimetry.Aspire.sln --configuration Release --no-restore --disable-build-servers -m:1 /p:UseSharedCompilation=false
+
+  native-core:
+    name: Native core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: Native~/core
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test
+        run: cargo test --lib
+
+      - name: Release build
+        run: cargo build --release
+
+      - name: Upload host library
+        uses: actions/upload-artifact@v4
+        with:
+          name: unimetry-core-${{ matrix.os }}
+          path: |
+            Native~/core/target/release/libunimetry_core.so
+            Native~/core/target/release/libunimetry_core.dylib
+            Native~/core/target/release/unimetry_core.dll
+            Native~/core/target/release/libunimetry_core.a
+          if-no-files-found: ignore

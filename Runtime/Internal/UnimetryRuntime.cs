@@ -11,51 +11,42 @@ using UnityEngine;
 
 namespace Unimetry.Internal
 {
+    /// <summary>
+    /// Native Core runtime: record paths use Rust; PersistentQueue remains for crash ingest
+    /// and UMQ1 migration drain only.
+    /// </summary>
     internal sealed class UnimetryRuntime : IDisposable
     {
         private readonly UnimetryOptions options;
-        private readonly TelemetryBackend pipelineBackend;
         private readonly ErrorCapture errorCapture;
         private readonly PersistentQueue queue;
         private readonly BackgroundFlusher flusher;
         private readonly OtlpExporter exporter;
-        private readonly EventBuffer eventBuffer;
-        private readonly MetricBuffer metricBuffer;
         private readonly CrashArtifactStore crashStore;
         private readonly BreadcrumbLog breadcrumbs;
         private readonly ResourceState resourceState;
         private int crashIngested;
         private bool started;
 
-        public UnimetryRuntime(UnimetryOptions options, TelemetryBackend pipelineBackend = TelemetryBackend.Managed)
+        public UnimetryRuntime(UnimetryOptions options)
         {
             this.options = options;
-            this.pipelineBackend = pipelineBackend;
             resourceState = new ResourceState(options);
             queue = new PersistentQueue(options.MaxQueueSize);
             exporter = new OtlpExporter(options);
-            // Native backend records events/metrics in-process; skip managed buffers to avoid dual export.
-            eventBuffer = pipelineBackend == TelemetryBackend.Native
-                ? null
-                : new EventBuffer(options.MaxEventBuffer, resourceState, options.Sanitizer);
-            metricBuffer = pipelineBackend == TelemetryBackend.Native
-                ? null
-                : new MetricBuffer(
-                    EventClock.UnixNano(),
-                    options.MaxInstruments,
-                    options.MaxAttributes);
             var root = Path.Combine(Application.persistentDataPath, "unimetry");
             crashStore = new CrashArtifactStore(Path.Combine(root, "crashes"));
             breadcrumbs = new BreadcrumbLog(
                 options.BreadcrumbCapacity,
                 options.BreadcrumbWindow,
                 Path.Combine(root, "breadcrumbs.txt"));
+            // Null event/metric buffers: live signals go through NativeExportTransport.
             flusher = new BackgroundFlusher(
                 queue,
                 exporter,
                 options,
-                eventBuffer,
-                metricBuffer,
+                null,
+                null,
                 resourceState,
                 IngestPreviousCrashes);
             errorCapture = new ErrorCapture(options, EnqueueCapturedError);
@@ -69,25 +60,15 @@ namespace Unimetry.Internal
             }
 
             started = true;
-            if (pipelineBackend == TelemetryBackend.Native)
+            EventPipeline.Configure(options.LogWriter, options.CaptureEvents);
+            MetricPipeline.Configure(options.CaptureMetrics);
+            if (options.ExportErrorSpans)
             {
-                EventPipeline.ConfigureNative(options.LogWriter, options.CaptureEvents);
-                MetricPipeline.ConfigureNative(options.CaptureMetrics);
-                if (options.ExportErrorSpans)
-                {
-                    TraceContext.ConfigureNative(resourceState.Capture);
-                }
-                else
-                {
-                    // Keep parent context without exporting finished spans (matches managed EnqueueSpan gate).
-                    TraceContext.SetSpanRecorder(null, resourceState.Capture);
-                }
+                TraceContext.Configure(resourceState.Capture);
             }
             else
             {
-                EventPipeline.Configure(eventBuffer, options.LogWriter, options.CaptureEvents);
-                MetricPipeline.Configure(metricBuffer, options.CaptureMetrics);
-                TraceContext.SetSpanRecorder(EnqueueSpan, resourceState.Capture);
+                TraceContext.SetSpanRecorder(null, resourceState.Capture);
             }
 
             if (options.CaptureNativeCrashes)
@@ -104,8 +85,6 @@ namespace Unimetry.Internal
             }
 
             errorCapture.Start();
-            // Managed flusher still drains the legacy/crash queue (and managed event/metric buffers when
-            // Backend is Managed). Native signals go through NativeExportTransport.
             flusher.Start();
         }
 
@@ -153,13 +132,7 @@ namespace Unimetry.Internal
         public async AsyncTask FlushAsync(CancellationToken cancellationToken)
         {
             await flusher.FlushAsync(cancellationToken);
-            if (pipelineBackend != TelemetryBackend.Native)
-            {
-                return;
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
-            // Bound the wait so a stuck export thread cannot hang shutdown forever.
             const ulong timeoutMs = 30_000UL;
 #if UNIMETRY_UNITASK
             await Cysharp.Threading.Tasks.UniTask.SwitchToThreadPool();
@@ -192,8 +165,8 @@ namespace Unimetry.Internal
             WindowsCrashHandler.Uninstall();
             PosixCrashHandler.Uninstall();
             TraceContext.Clear();
-            EventPipeline.Configure(null, null, false);
-            MetricPipeline.Configure(null, false);
+            EventPipeline.Configure(null, false);
+            MetricPipeline.Configure(false);
             NativeRecordBridge.Deactivate();
             errorCapture.Dispose();
             flusher.Dispose();
@@ -225,45 +198,30 @@ namespace Unimetry.Internal
                 unixNano);
             EventPipeline.EmitLog(in entry);
 
-            if (pipelineBackend == TelemetryBackend.Native)
-            {
-                // Filter + sanitizer already applied; native export worker owns delivery.
-                var body = string.IsNullOrEmpty(sanitized.ExceptionType)
-                    ? sanitized.Message
-                    : sanitized.ExceptionType + ": " + sanitized.Message;
-                NativeRecordBridge.EmitLog(body, (uint)severity, (ulong)unixNano);
-                return;
-            }
+            var body = string.IsNullOrEmpty(sanitized.ExceptionType)
+                ? sanitized.Message
+                : sanitized.ExceptionType + ": " + sanitized.Message;
+            NativeRecordBridge.EmitLog(body, (uint)severity, (ulong)unixNano);
 
-            var export = PendingExport.FromCapturedError(sanitized, options.ExportErrorSpans);
-            if (!ReferenceEquals(sanitized, capturedError))
+            // Crash-adjacent durable path: keep fingerprintable errors on UMQ1 until migrator clears.
+            if (sanitized.Source == CapturedErrorSource.NativeCrash)
             {
-                export.Fingerprint = ExportFingerprint.Resolve(
-                    capturedError.Fingerprint,
-                    sanitized.Fingerprint,
-                    export.ExceptionType,
-                    export.Message,
-                    export.StackTrace);
-            }
+                var export = PendingExport.FromCapturedError(sanitized, options.ExportErrorSpans);
+                if (!ReferenceEquals(sanitized, capturedError))
+                {
+                    export.Fingerprint = ExportFingerprint.Resolve(
+                        capturedError.Fingerprint,
+                        sanitized.Fingerprint,
+                        export.ExceptionType,
+                        export.Message,
+                        export.StackTrace);
+                }
 
-            export.ParentSpanId = parentSpanId ?? string.Empty;
-            export.Baggage = TraceContext.FormatBaggage();
-            export.Resource = resourceState.Capture();
-            queue.Enqueue(export);
-        }
-
-        private void EnqueueSpan(PendingExport export)
-        {
-            if (export == null || !options.ExportErrorSpans)
-            {
-                return;
-            }
-
-            if (export.Resource == null)
-            {
+                export.ParentSpanId = parentSpanId ?? string.Empty;
+                export.Baggage = TraceContext.FormatBaggage();
                 export.Resource = resourceState.Capture();
+                queue.Enqueue(export);
             }
-            queue.Enqueue(export);
         }
 
         private bool ShouldExport(CapturedError captured)
