@@ -302,23 +302,28 @@ namespace Unimetry
             }
             finally
             {
-                lock (Gate)
+                // Dispose and native stop/join must not run while holding Gate: the export
+                // worker may call back into managed code that needs Client APIs.
+                try
                 {
-                    try
+                    lock (Gate)
                     {
                         if (ReferenceEquals(runtime, current))
                         {
                             Volatile.Write(ref runtime, null);
                         }
+                    }
 
-                        current.Dispose();
-                        Internal.NativeCoreHost.Shutdown();
+                    current.Dispose();
+                    Internal.NativeCoreHost.Shutdown();
+                }
+                finally
+                {
+                    lock (Gate)
+                    {
                         sessionActive = false;
                         telemetryActive = false;
                         disableReason = string.Empty;
-                    }
-                    finally
-                    {
                         shuttingDown = false;
                     }
                 }
@@ -332,6 +337,7 @@ namespace Unimetry
         /// </summary>
         public static void Shutdown()
         {
+            UnimetryRuntime current;
             lock (Gate)
             {
                 if (shuttingDown)
@@ -339,23 +345,25 @@ namespace Unimetry
                     throw new InvalidOperationException("Unimetry shutdown is already in progress.");
                 }
 
-                var current = runtime;
+                current = runtime;
                 Volatile.Write(ref runtime, null);
-                if (current != null)
-                {
-                    current.Dispose();
-                }
-                else
-                {
-                    Internal.EventPipeline.Configure(null, false);
-                    Internal.MetricPipeline.Configure(false);
-                }
-
-                Internal.NativeCoreHost.Shutdown();
                 sessionActive = false;
                 telemetryActive = false;
                 disableReason = string.Empty;
             }
+
+            if (current != null)
+            {
+                current.Dispose();
+            }
+            else
+            {
+                Internal.EventPipeline.Configure(null, false);
+                Internal.MetricPipeline.Configure(false);
+            }
+
+            // Native export stop joins the worker thread; never hold Gate across it.
+            Internal.NativeCoreHost.Shutdown();
         }
 
         private static void ActivateNoOp(string reason)

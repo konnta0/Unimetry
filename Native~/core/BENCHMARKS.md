@@ -468,7 +468,7 @@ Span latency with exporter on (same player runs): p50 / p99 about **100–200 / 
 
 ### Development GC.Alloc (diagnostic)
 
-IL2CPP Development, `results/phase5-dev-alloc/` (see `QUALITY.md`). Positive control proves the probe works. Steady record-path managed GC.Alloc is **0** with exporter off and on; native alloc appears only on the export worker when encoding. Development frame timings are diagnostic only — Release numbers above remain the pass/fail source.
+IL2CPP Development, `results/phase5-dev-alloc/` (remeasured 2026-12-16; see `QUALITY.md`). Positive control proves the probe works. Steady record-path managed GC.Alloc is **0** with exporter off and on; native alloc appears only on the export worker when encoding. Development frame timings are diagnostic only — Release numbers above remain the pass/fail source.
 
 # Phase 6: Native Core unification (in progress)
 
@@ -486,13 +486,13 @@ Started:
 - ActivitySource charts labeled Unimetry (`results/activity-source/charts/`)
 - BUILD-ONLY ≠ runtime verified
 
-Sole-Native ship gates done for migrator, plaintext disk decision, package `unimetry_core`, and Managed live-path deletion. Still open (manual): device runtime past BUILD-ONLY, public-API IL2CPP Release regression (incl. events), ActivitySource re-verify via Public API. Development GC.Alloc re-measure and durable failure-matrix expansion remain **on hold**.
+Sole-Native ship gates done for migrator, plaintext disk decision, package `unimetry_core`, Managed live-path deletion, ActivitySource re-verify (2026-12-16), and Development GC.Alloc re-measure (`results/phase5-dev-alloc/`). Still open (manual): device runtime past BUILD-ONLY, public-API IL2CPP Release regression (incl. events). Durable failure-matrix expansion remains **on hold**.
 
 4-thread target is kept without further optimization for now.
 
 ## Comparison with System.Diagnostics.ActivitySource
 
-Unity does not ship `System.Diagnostics.DiagnosticSource`. The comparison therefore lives outside the default sample: `samples~/UnitySample/ActivityBench~/` holds the scenarios and an asmdef that references pinned NuGet DLLs; `bench/activity-bench.sh stage` copies them into `Assets/NativeCorePoC/ActivityBench` for one IL2CPP build and `unstage` removes them again. With the DLL in the player, the managed Unimetry runtime finds `System.Diagnostics.Activity` and reads `Activity.Current` by reflection on every span, so the default sample must not keep it. Raw runs: `results/activity-source/`. DiagnosticSource 8.0.1 (assembly version 8.0.0.0). Every run reports 107 checks, 0 failed.
+Unity does not ship `System.Diagnostics.DiagnosticSource`. The comparison therefore lives outside the default sample: `samples~/UnitySample/ActivityBench~/` holds the scenarios and an asmdef that references pinned NuGet DLLs; `bench/activity-bench.sh stage` copies them into `Assets/NativeCorePoC/ActivityBench` for one IL2CPP build and `unstage` removes them again. With the DLL in the player, the managed Unimetry runtime finds `System.Diagnostics.Activity` and reads `Activity.Current` by reflection on every span, so the default sample must not keep it. Raw runs: `results/activity-source/` (remeasured 2026-12-16 after sole-Native; dated copy `results/activity-source-20261216/`). DiagnosticSource 8.0.1 (assembly version 8.0.0.0). Every run reports 107 checks, 0 failed.
 
 The Activity side uses one `ActivitySource` and an `ActivityListener`. Four sampling outcomes are measured: no listener at all, `ActivitySamplingResult.None` (sampled out), `PropagationData`, and `AllData` with an `ActivityStopped` counter. The native side uses the same loops: explicit-context AlwaysOn, ambient AlwaysOn, and AlwaysOff. There is no Activity "consumer thread"; finished activities are counted in the listener and then become GC garbage. The native AlwaysOn rows use the same batch-pop consumer as Phase 2, so under back-to-back producers they can drop (and do, at 4 and 8 threads). That difference is part of the comparison: Activity keeps every sampled span in the managed heap; the native core uses a bounded queue.
 
@@ -501,46 +501,46 @@ The Activity side uses one `ActivitySource` and an `ActivityListener`. Four samp
 | Path | ns/op | gen0 collections / 200k ops | Managed bytes / 200k ops (Development) |
 | --- | ---: | ---: | ---: |
 | Activity, no listener | 9 | 0 | 0 |
-| Activity, Sample = None | 267 | 527 | 33.6 MB (~168 B/op) |
-| Activity, PropagationData | 1,461 | 2,632 | 177.6 MB (~888 B/op) |
-| Activity, AllData | 1,470 | 2,606 | 177.6 MB (~888 B/op) |
-| Activity, AllData, nest 4 | 5,643 | 10,596 | 734.4 MB (~3.7 KB per nest) |
-| Native explicit AlwaysOn | 89 | 0 | 0 |
-| Native ambient AlwaysOn | 819 | 1,479 | 102.4 MB (~512 B/op, AsyncLocal) |
-| Native explicit AlwaysOff | 20 | 0 | 0 |
-| Unimetry C# (recorder discard), DiagnosticSource loaded | 6,223 | 667 / 20k | 43.1 MB / 20k |
-| Unimetry C# (no recorder), DiagnosticSource loaded | 5,320 | 591 / 20k | 37.5 MB / 20k |
+| Activity, Sample = None | 222 | 473 | 33.6 MB (~168 B/op) |
+| Activity, PropagationData | 1,377 | 2,436 | 177.6 MB (~888 B/op) |
+| Activity, AllData | 1,346 | 2,455 | 177.6 MB (~888 B/op) |
+| Activity, AllData, nest 4 | 5,304 | 10,025 | 734.4 MB (~3.7 KB per nest) |
+| Native explicit AlwaysOn | 98 | 0 | 0 |
+| Native ambient AlwaysOn | 170 | 0 | 0 |
+| Native explicit AlwaysOff | 19 | 0 | 0 |
+| Unimetry C# (recorder discard), DiagnosticSource loaded | 5,879 | 621 / 20k | 43.4 MB / 20k |
+| Unimetry C# (no recorder), DiagnosticSource loaded | 5,064 | 540 / 20k | 37.8 MB / 20k |
 
 Development `GC.Alloc` counts hit the Profiler's 262,144 sample cap on every allocating row, so the byte column is the allocation signal. The Release rows report `-1` for managed allocation; use Development for bytes and Release for time.
 
 Reading the table:
 
-1. The fair "recording" comparison is Activity AllData against native AlwaysOn explicit: 1,470 ns against 89 ns (about 16×), and about 888 B against 0 B per span. Native ambient (819 ns, 512 B) is still about half of Activity AllData and still allocates, because of `AsyncLocal`.
-2. The fair "not recording" comparison is Activity Sample = None against native AlwaysOff: 267 ns against 20 ns (about 13×). Sample = None still allocates about 168 B per call and causes 527 gen0 collections over 200k operations; AlwaysOff allocates nothing. Activity with no listener at all is 9 ns and 0 B, but that means nothing is listening and nothing can ever be exported, so it is not a production configuration.
-3. Loading DiagnosticSource into the player does not change the managed Unimetry cost in a meaningful way (5.3 to 6.2 µs here against 5.7 to 6.7 µs in the Phase 2 managed-fastpath after run). The reflection lookup for `Activity.Current` stays cheap when Current is null.
+1. The fair "recording" comparison is Activity AllData against native AlwaysOn explicit: 1,346 ns against 98 ns (about 14×), and about 888 B against 0 B per span. Native ambient is 170 ns and **0 B** after sole-Native (previously allocated via managed ambient/`AsyncLocal`).
+2. The fair "not recording" comparison is Activity Sample = None against native AlwaysOff: 222 ns against 19 ns (about 12×). Sample = None still allocates about 168 B per call and causes hundreds of gen0 collections over 200k operations; AlwaysOff allocates nothing. Activity with no listener at all is 9 ns and 0 B, but that means nothing is listening and nothing can ever be exported, so it is not a production configuration.
+3. Loading DiagnosticSource into the player does not change the managed Unimetry cost in a meaningful way (about 5.1 to 5.9 µs here). The reflection lookup for `Activity.Current` stays cheap when Current is null.
 
 ### Latency (p50 / p99), IL2CPP Release, 1 thread
 
 | Row | p50 | p99 | attempted | dropped | lossy |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Activity, no listener (batch 32) | 6 | 9 | 1,280,000 | 0 | 0/5 |
-| Activity, Sample = None (batch 32) | 163 | 1,644 | 1,280,000 | 0 | 0/5 |
-| Activity, AllData | 800 | 46,000 | 40,000 | 0 | 0/5 |
+| Activity, Sample = None (batch 32) | 156 | 1,578 | 1,280,000 | 0 | 0/5 |
+| Activity, AllData | 800 | 39,100 | 40,000 | 0 | 0/5 |
 | Native explicit AlwaysOn | 100 | 200 | 40,000 | 0 | 0/5 |
-| Native ambient AlwaysOn | 500 | 2,200 | 40,000 | 0 | 0/5 |
-| Native AlwaysOff (batch 8) | 25 | 38 | 320,000 | 0 | 0/5 |
+| Native ambient AlwaysOn | 200 | 300 | 40,000 | 0 | 0/5 |
+| Native AlwaysOff (batch 8) | 25 | 25 | 320,000 | 0 | 0/5 |
 
-At 4 and 8 threads Activity AllData never drops (p50 rises to 10.7 µs and 22.2 µs); native explicit AlwaysOn keeps p50 at 100 ns and drops a fraction of the queue (3 of 5 runs at 4 threads, all 5 at 8). See the Phase 2 span-throughput note: the drop is the bounded queue under an unrealistic producer rate, and at 6,000 spans/s none are dropped.
+At 4 and 8 threads Activity AllData never drops; native explicit AlwaysOn keeps p50 at 100 ns and drops a fraction of the queue under back-to-back producers. See the Phase 2 span-throughput note: the drop is the bounded queue under an unrealistic producer rate, and at 6,000 spans/s none are dropped.
 
 ### 100 spans per frame, IL2CPP Release
 
 | Series | work p50 | work p99 | gen0 / 30 s |
 | --- | ---: | ---: | ---: |
-| Activity AllData | 239 µs | 604 µs | 941 |
-| Activity Sample = None | 33 µs | 243 µs | 186 |
-| Native explicit AlwaysOn | 9 µs | 26 µs | 0 |
+| Activity AllData | 443 µs | 1,186 µs | 923 |
+| Activity Sample = None | 72 µs | 643 µs | 178 |
+| Native explicit AlwaysOn | 22 µs | 57 µs | 0 |
 
-Activity AllData's frame p99 is about 23× the native explicit row and misses the 100 µs target; Sample = None also misses it. Native meets it.
+Activity AllData's frame p99 remains well above the 100 µs target; Sample = None also misses it. Native meets it.
 
 ### Charts (objective comparison)
 
@@ -549,14 +549,14 @@ PNG/SVG generated from the medians above (`bench/plot-activity-compare.py` → `
 | Chart | Shows |
 | --- | --- |
 | [`01-ns-per-op`](results/activity-source/charts/01-ns-per-op.png) | Per-op ns: AllData vs Unimetry AlwaysOn, Sample=None vs Unimetry AlwaysOff |
-| [`02-speedup`](results/activity-source/charts/02-speedup.png) | Unimetry ≈ **16.5×** (record) and **13.3×** (non-record) vs ActivitySource |
+| [`02-speedup`](results/activity-source/charts/02-speedup.png) | Unimetry ≈ **13.7×** (record) and **11.7×** (non-record) vs ActivitySource |
 | [`03-frame-p99`](results/activity-source/charts/03-frame-p99.png) | 100 spans/frame p99 vs 100 µs target |
 | [`04-alloc-bytes`](results/activity-source/charts/04-alloc-bytes.png) | Managed bytes/op (Development) |
 | [`05-latency-p50-p99`](results/activity-source/charts/05-latency-p50-p99.png) | Single-thread p50 / p99 |
 
 ### Decision for the Unity hot path
 
-ActivitySource is not a substitute for the native core on Unity's hot path. It is 13 to 16× slower on the fair comparisons, allocates on every sampled span and also when Sample returns None, and its frame loop is well above 100 µs at p99. It remains a reasonable choice on a .NET server where DiagnosticSource is already loaded and GC is budgeted for. The native core stays the candidate for the Unity runtime; Activity bridging, if needed, belongs beside the exporter (Phase 4), not on the recording path. This comparison does not change the Phase 1 baseline.
+ActivitySource is not a substitute for the native core on Unity's hot path. It is about 12 to 14× slower on the fair comparisons, allocates on every sampled span and also when Sample returns None, and its frame loop is well above 100 µs at p99. It remains a reasonable choice on a .NET server where DiagnosticSource is already loaded and GC is budgeted for. The native core stays the candidate for the Unity runtime; Activity bridging, if needed, belongs beside the exporter (Phase 4), not on the recording path. This comparison does not change the Phase 1 baseline.
 
 ## Differences from the C# runtime
 

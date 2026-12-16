@@ -15,7 +15,7 @@ Unimetry uses **Rust Native Core** as the sole live telemetry implementation. Ca
 | Durable data | Never delete unsent UMQ1 or native queue files on NoOp / upgrade |
 | WebGL / no-native platforms | **NoOp** (`DISTRIBUTION.md`) |
 | Native disk | **Plaintext** formal decision; encryption is a separate issue |
-| Held work | Development GC.Alloc re-verification and durable-queue failure-matrix expansion remain **on hold**; device IL2CPP / ActivitySource re-measure stay manual gates |
+| Held work | Durable-queue failure-matrix expansion remains **on hold**; device runtime past BUILD-ONLY stays a manual gate |
 
 ## Status
 
@@ -23,7 +23,7 @@ Unimetry uses **Rust Native Core** as the sole live telemetry implementation. Ca
 | --- | --- | --- | --- |
 | Exporter ON/OFF same-binary frames (Release) | — | Done | `results/phase5-off-on-30s/` |
 | 590 µs p99 reproducibility | — | Done (not reproduced) | `BENCHMARKS.md` Phase 5 |
-| IL2CPP Development GC.Alloc | P0 | Done (re-verify **on hold**) | `results/phase5-dev-alloc/` |
+| IL2CPP Development GC.Alloc | P0 | Done (remeasured 2026-12-16) | `results/phase5-dev-alloc/` / `results/phase5-dev-alloc-20261216/` |
 | Queue overflow (Rust + Unity/FFI + HR ticks) | P0 | Done | Phase5 `queue_overflow` / `queue_overflow_hr` |
 | Durable queue ACK (at-least-once except capacity drop) | P0 | Done | `export/disk` peek+ack; worker flush |
 | Durable failure-matrix expansion | P0 | **On hold** | Per owner direction |
@@ -37,7 +37,7 @@ Unimetry uses **Rust Native Core** as the sole live telemetry implementation. Ca
 | Persistence path policy (no delete) | P0 | Done | `NativePersistence`; `Umq1Migrator` |
 | Package ships `unimetry_core` | P0 | Done | `package-plugins.sh` + validate-package |
 | Managed live path deleted | P0 | Done | Enabled/NoOp only; obsolete `TelemetryBackend` for serialize |
-| ActivitySource comparison | P2 | Charts done; **re-verify via Public API** pending | `results/activity-source/charts/` |
+| ActivitySource comparison | P2 | Done (remeasured 2026-12-16; Public API rows included) | `results/activity-source/` / `results/activity-source-20261216/` |
 | 4-thread scalability | P1 | Deferred | Target kept; no optimize now |
 
 ## Events FFI (shipped shape)
@@ -62,7 +62,7 @@ Export: OTLP JSON logs encoder emits `eventName`, start/observed times, `unimetr
 
 ## Development GC.Alloc (IL2CPP Development)
 
-Raw: `results/phase5-dev-alloc/`. Timings are **diagnostic only**. Re-measurement is **on hold**.
+Raw: `results/phase5-dev-alloc/` (remeasured 2026-12-16 → also `results/phase5-dev-alloc-20261216/`). Timings are **diagnostic only**. All 5 runs: 15 checks, 0 failed.
 
 | Check | Result |
 | --- | --- |
@@ -133,7 +133,8 @@ Failure-matrix expansion beyond the above is **on hold**.
 | Release CI (multi-OS cargo + artifacts) | **Done** |
 | Device runtime beyond BUILD-ONLY | **Pending** (manual) |
 | Public-API IL2CPP Release regression | **Pending** (manual) |
-| ActivitySource re-verify via Public API | **Pending** (manual) |
+| ActivitySource re-verify via Public API | **Done** (2026-12-16; 107 checks × 5 Release + 5 Dev) |
+| Development GC.Alloc re-measure | **Done** (2026-12-16; record-path managed **0**) |
 
 ## Rules
 
@@ -141,6 +142,6 @@ Failure-matrix expansion beyond the above is **on hold**.
 - Record-path allocation is measured on the calling thread. Exporter/worker cost is separate.
 - BUILD-ONLY is not device runtime verification.
 - Do not optimize single-thread hot path further; preserve the Release baseline in `BENCHMARKS.md`.
-- ActivitySource comparison: charts exist; production re-validation uses Public API.
+- ActivitySource comparison: remeasured after sole-Native; charts refreshed from `results/activity-source/`.
 - 4-thread target remains; no optimization until Unity workload harm is shown.
 - No dual-backend abstraction layers for their own sake.

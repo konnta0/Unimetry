@@ -32,6 +32,7 @@ namespace Unimetry.Internal
         private static HttpClient client;
         private static KeyValuePair<string, string>[] headers = Array.Empty<KeyValuePair<string, string>>();
         private static bool started;
+        private static bool starting;
 
         /// <summary>Whether the callback exporter is running.</summary>
         internal static bool IsStarted
@@ -48,6 +49,8 @@ namespace Unimetry.Internal
         /// <summary>
         /// Starts the native callback exporter. Fails if already started.
         /// Does not start a second managed OTLP exporter for the same signals.
+        /// Native start/stop must not run while holding <see cref="Gate"/>: the export
+        /// worker may call <see cref="Send"/> (which takes Gate) or Stop may join that worker.
         /// </summary>
         internal static bool TryStart(UnimetryOptions options, out string reason)
         {
@@ -57,98 +60,147 @@ namespace Unimetry.Internal
                 return false;
             }
 
+            byte[] traces;
+            byte[] metrics;
+            byte[] logs;
+            byte[] service;
+            byte[] disk;
+            uint flags;
+            uint batchMax;
+            uint metricsIntervalMs;
+            IntPtr sendPointer;
+
             lock (Gate)
             {
-                if (started)
+                if (started || starting)
                 {
                     reason = "native export already started";
                     return false;
                 }
 
+                starting = true;
                 try
                 {
                     headers = CopyHeaders(options.Headers);
                     client?.Dispose();
                     client = CreateClient(options.AllowInsecureTls);
                     keepAlive = Send;
-                    var pointer = Marshal.GetFunctionPointerForDelegate(keepAlive);
+                    sendPointer = Marshal.GetFunctionPointerForDelegate(keepAlive);
                     var endpoint = options.Endpoint.TrimEnd('/');
                     NativePersistence.EnsureNativeQueueDirectory();
                     var diskPath = NativePersistence.NativeExportQueuePath;
 
-                    var traces = Encoding.UTF8.GetBytes(endpoint + "/v1/traces");
-                    var metrics = Encoding.UTF8.GetBytes(endpoint + "/v1/metrics");
-                    var logs = Encoding.UTF8.GetBytes(endpoint + "/v1/logs");
-                    var service = Encoding.UTF8.GetBytes(
+                    traces = Encoding.UTF8.GetBytes(endpoint + "/v1/traces");
+                    metrics = Encoding.UTF8.GetBytes(endpoint + "/v1/metrics");
+                    logs = Encoding.UTF8.GetBytes(endpoint + "/v1/logs");
+                    service = Encoding.UTF8.GetBytes(
                         string.IsNullOrEmpty(options.ServiceName) ? "unimetry" : options.ServiceName);
-                    var disk = Encoding.UTF8.GetBytes(diskPath);
-                    var flags = FlagMetrics | FlagLogs | FlagDisk;
+                    disk = Encoding.UTF8.GetBytes(diskPath);
+                    flags = FlagMetrics | FlagLogs | FlagDisk;
                     if (!options.CaptureMetrics)
                     {
                         flags &= ~FlagMetrics;
                     }
 
-                    fixed (byte* tracesPtr = traces)
-                    fixed (byte* metricsPtr = metrics)
-                    fixed (byte* logsPtr = logs)
-                    fixed (byte* servicePtr = service)
-                    fixed (byte* diskPtr = disk)
-                    {
-                        var raw = new NativeCoreFfi.ExportConfigRaw
-                        {
-                            StructSize = (uint)sizeof(NativeCoreFfi.ExportConfigRaw),
-                            Flags = flags,
-                            BatchMax = (uint)Math.Max(1, options.MaxBatchSize),
-                            MetricsIntervalMs = (uint)Math.Max(
-                                50,
-                                (int)options.FlushInterval.TotalMilliseconds),
-                            DiskMaxBytes = 4UL * 1024UL * 1024UL,
-                            TracesEndpoint = tracesPtr,
-                            TracesEndpointLen = traces.Length,
-                            MetricsEndpoint = metricsPtr,
-                            MetricsEndpointLen = metrics.Length,
-                            LogsEndpoint = logsPtr,
-                            LogsEndpointLen = logs.Length,
-                            ServiceName = servicePtr,
-                            ServiceNameLen = service.Length,
-                            DiskPath = diskPtr,
-                            DiskPathLen = disk.Length,
-                        };
-                        var code = NativeCoreFfi.unimetry_export_start_callback(
-                            &raw,
-                            (UIntPtr)pointer.ToInt64());
-                        if (code != NativeCoreFfi.Ok)
-                        {
-                            reason = "unimetry_export_start_callback returned " + code;
-                            keepAlive = null;
-                            return false;
-                        }
-                    }
-
-                    started = true;
-                    reason = "ok";
-                    return true;
+                    batchMax = (uint)Math.Max(1, options.MaxBatchSize);
+                    metricsIntervalMs = (uint)Math.Max(
+                        50,
+                        (int)options.FlushInterval.TotalMilliseconds);
                 }
                 catch (Exception exception)
                 {
-                    keepAlive = null;
+                    ClearTransportLocked();
+                    starting = false;
                     reason = exception.GetType().Name + ": " + exception.Message;
                     return false;
                 }
+            }
+
+            try
+            {
+                fixed (byte* tracesPtr = traces)
+                fixed (byte* metricsPtr = metrics)
+                fixed (byte* logsPtr = logs)
+                fixed (byte* servicePtr = service)
+                fixed (byte* diskPtr = disk)
+                {
+                    var raw = new NativeCoreFfi.ExportConfigRaw
+                    {
+                        StructSize = (uint)sizeof(NativeCoreFfi.ExportConfigRaw),
+                        Flags = flags,
+                        BatchMax = batchMax,
+                        MetricsIntervalMs = metricsIntervalMs,
+                        DiskMaxBytes = 4UL * 1024UL * 1024UL,
+                        TracesEndpoint = tracesPtr,
+                        TracesEndpointLen = traces.Length,
+                        MetricsEndpoint = metricsPtr,
+                        MetricsEndpointLen = metrics.Length,
+                        LogsEndpoint = logsPtr,
+                        LogsEndpointLen = logs.Length,
+                        ServiceName = servicePtr,
+                        ServiceNameLen = service.Length,
+                        DiskPath = diskPtr,
+                        DiskPathLen = disk.Length,
+                    };
+                    var code = NativeCoreFfi.unimetry_export_start_callback(
+                        &raw,
+                        (UIntPtr)sendPointer.ToInt64());
+                    if (code != NativeCoreFfi.Ok)
+                    {
+                        lock (Gate)
+                        {
+                            ClearTransportLocked();
+                            starting = false;
+                        }
+
+                        reason = "unimetry_export_start_callback returned " + code;
+                        return false;
+                    }
+                }
+
+                lock (Gate)
+                {
+                    started = true;
+                    starting = false;
+                }
+
+                reason = "ok";
+                return true;
+            }
+            catch (Exception exception)
+            {
+                lock (Gate)
+                {
+                    ClearTransportLocked();
+                    starting = false;
+                }
+
+                reason = exception.GetType().Name + ": " + exception.Message;
+                return false;
             }
         }
 
         /// <summary>Stops the native exporter if this process started it.</summary>
         internal static void Stop()
         {
+            var shouldJoin = false;
             lock (Gate)
             {
-                if (!started)
+                if (!started && !starting)
                 {
-                    keepAlive = null;
+                    ClearTransportLocked();
                     return;
                 }
 
+                // Drop started before join so concurrent TryStart fails cleanly, but keep
+                // client/headers alive until the export thread has finished Send calls.
+                shouldJoin = started;
+                started = false;
+                starting = false;
+            }
+
+            if (shouldJoin)
+            {
                 try
                 {
                     NativeCoreFfi.unimetry_export_stop();
@@ -157,11 +209,11 @@ namespace Unimetry.Internal
                 {
                     Debug.LogWarning("[Unimetry] native export stop failed: " + exception.Message);
                 }
-                finally
-                {
-                    started = false;
-                    keepAlive = null;
-                }
+            }
+
+            lock (Gate)
+            {
+                ClearTransportLocked();
             }
         }
 
@@ -205,6 +257,17 @@ namespace Unimetry.Internal
             {
                 reason = exception.GetType().Name + ": " + exception.Message;
                 return false;
+            }
+        }
+
+        private static void ClearTransportLocked()
+        {
+            keepAlive = null;
+            headers = Array.Empty<KeyValuePair<string, string>>();
+            if (client != null)
+            {
+                client.Dispose();
+                client = null;
             }
         }
 

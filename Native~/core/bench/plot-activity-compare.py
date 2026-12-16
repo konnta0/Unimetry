@@ -290,10 +290,10 @@ def main() -> None:
         title="Span record cost: ActivitySource vs Unimetry",
         subtitle="Lower is better · fair pairs from the same IL2CPP player loops",
         series=[
-            ("ActivitySource\nAllData (record)", 1470, ACTIVITY),
-            ("Unimetry explicit\nAlwaysOn", 89, UNIMETRY),
-            ("ActivitySource\nSample=None", 267, ACTIVITY),
-            ("Unimetry\nAlwaysOff", 20, UNIMETRY),
+            ("ActivitySource\nAllData (record)", 1346, ACTIVITY),
+            ("Unimetry explicit\nAlwaysOn", 98, UNIMETRY),
+            ("ActivitySource\nSample=None", 222, ACTIVITY),
+            ("Unimetry\nAlwaysOff", 19, UNIMETRY),
         ],
         ylabel="nanoseconds / operation",
         value_fmt="{:.0f}",
@@ -305,8 +305,8 @@ def main() -> None:
         title="Unimetry speedup over ActivitySource",
         subtitle="Same loops · AllData÷AlwaysOn and Sample=None÷AlwaysOff · Unimetry (Rust backend)",
         series=[
-            ("Recording path\nAllData / AlwaysOn", 1470 / 89, UNIMETRY),
-            ("Non-recording path\nSample=None / AlwaysOff", 267 / 20, UNIMETRY),
+            ("Recording path\nAllData / AlwaysOn", 1346 / 98, UNIMETRY),
+            ("Non-recording path\nSample=None / AlwaysOff", 222 / 19, UNIMETRY),
         ],
         ylabel="× faster (Unimetry)",
         value_fmt="{:.1f}×",
@@ -320,9 +320,9 @@ def main() -> None:
         title="Frame work p99 (100 spans / frame)",
         subtitle="60 FPS budget line at 100 µs · lower is better · Unimetry (Rust backend)",
         series=[
-            ("ActivitySource\nAllData", 604, ACTIVITY),
-            ("ActivitySource\nSample=None", 243, ACTIVITY),
-            ("Unimetry explicit\nAlwaysOn", 26, UNIMETRY),
+            ("ActivitySource\nAllData", 1186, ACTIVITY),
+            ("ActivitySource\nSample=None", 643, ACTIVITY),
+            ("Unimetry explicit\nAlwaysOn", 57, UNIMETRY),
         ],
         ylabel="work p99 (µs)",
         value_fmt="{:.0f}",
@@ -352,7 +352,7 @@ def main() -> None:
         subtitle="Recording paths · IL2CPP Release · log scale so p50 stays visible",
         categories=["p50", "p99"],
         groups=[
-            ("ActivitySource AllData", [800, 46000], ACTIVITY),
+            ("ActivitySource AllData", [800, 39100], ACTIVITY),
             ("Unimetry explicit AlwaysOn", [100, 200], UNIMETRY),
         ],
         ylabel="nanoseconds (log)",
@@ -366,13 +366,13 @@ def main() -> None:
 
 Generated from medians in `../il2cpp-release-summary.md` and
 `../il2cpp-development-summary.md` (Unity 2021.3.12f1 IL2CPP, DiagnosticSource 8.0.1,
-5 runs, 107 checks / 0 failed each). Chart labels use **Unimetry** (Rust backend)
+5 runs, 107 checks / 0 failed each; remeasured 2026-12-16 after sole-Native). Chart labels use **Unimetry** (Rust backend)
 for the product; path variants use names such as `Unimetry explicit AlwaysOn`.
 
 | File | Claim |
 | --- | --- |
 | `01-ns-per-op.svg` | Recording and non-recording per-op cost |
-| `02-speedup.svg` | ~16.5× (record) and ~13.4× (non-record) |
+| `02-speedup.svg` | ~13.7× (record) and ~11.7× (non-record) |
 | `03-frame-p99.svg` | Frame p99 vs 100 µs target |
 | `04-alloc-bytes.svg` | Managed bytes / span (Development) |
 | `05-latency-p50-p99.svg` | p50 / p99 latency |
