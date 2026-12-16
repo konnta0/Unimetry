@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520" role="img">
+<title>Span record cost: ActivitySource vs Unimetry</title>
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<text x="90" y="28" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#0F172A">Span record cost: ActivitySource vs Unimetry</text>
+<text x="90" y="52" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#64748B">Lower is better · fair pairs from the same IL2CPP player loops</text>
+<line x1="90" y1="410.0" x2="860" y2="410.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="80" y="414.0" text-anchor="end" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">0</text>
+<line x1="90" y1="327.0" x2="860" y2="327.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="80" y="331.0" text-anchor="end" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">434</text>
+<line x1="90" y1="244.0" x2="860" y2="244.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="80" y="248.0" text-anchor="end" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">867</text>
+<line x1="90" y1="161.0" x2="860" y2="161.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="80" y="165.0" text-anchor="end" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">1301</text>
+<line x1="90" y1="78.0" x2="860" y2="78.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="80" y="82.0" text-anchor="end" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">1735</text>
+<text x="22" y="244.0" text-anchor="middle" transform="rotate(-90 22 244.0)" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#64748B">nanoseconds / operation</text>
+<rect x="113.1" y="128.6" width="163.6" height="281.4" fill="#334155" rx="3"/>
+<text x="194.9" y="120.6" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#0F172A">1470</text>
+<text x="194.9" y="432.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">ActivitySource</text>
+<text x="194.9" y="448.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">AllData (record)</text>
+<rect x="299.8" y="393.0" width="163.6" height="17.0" fill="#0F766E" rx="3"/>
+<text x="381.6" y="385.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#0F172A">89</text>
+<text x="381.6" y="432.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">Unimetry explicit</text>
+<text x="381.6" y="448.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">AlwaysOn</text>
+<rect x="486.5" y="358.9" width="163.6" height="51.1" fill="#334155" rx="3"/>
+<text x="568.4" y="350.9" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#0F172A">267</text>
+<text x="568.4" y="432.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">ActivitySource</text>
+<text x="568.4" y="448.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">Sample=None</text>
+<rect x="673.3" y="406.2" width="163.6" height="3.8" fill="#0F766E" rx="3"/>
+<text x="755.1" y="398.2" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#0F172A">20</text>
+<text x="755.1" y="432.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">Unimetry</text>
+<text x="755.1" y="448.0" text-anchor="middle" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#0F172A">AlwaysOff</text>
+<text x="90" y="502" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">IL2CPP · Unity 2021.3.12f1 · DiagnosticSource 8.0.1 · median of 5 · results/activity-source/</text>
+</svg>

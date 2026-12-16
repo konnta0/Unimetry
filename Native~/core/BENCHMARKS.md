@@ -540,6 +540,18 @@ At 4 and 8 threads Activity AllData never drops (p50 rises to 10.7 µs and 22.2 
 
 Activity AllData's frame p99 is about 23× the native explicit row and misses the 100 µs target; Sample = None also misses it. Native meets it.
 
+### Charts (objective comparison)
+
+PNG/SVG generated from the medians above (`bench/plot-activity-compare.py` → `results/activity-source/charts/`). Product label on charts is **Unimetry** (Rust backend); path variants use names such as `Unimetry explicit AlwaysOn`.
+
+| Chart | Shows |
+| --- | --- |
+| [`01-ns-per-op`](results/activity-source/charts/01-ns-per-op.png) | Per-op ns: AllData vs Unimetry AlwaysOn, Sample=None vs Unimetry AlwaysOff |
+| [`02-speedup`](results/activity-source/charts/02-speedup.png) | Unimetry ≈ **16.5×** (record) and **13.3×** (non-record) vs ActivitySource |
+| [`03-frame-p99`](results/activity-source/charts/03-frame-p99.png) | 100 spans/frame p99 vs 100 µs target |
+| [`04-alloc-bytes`](results/activity-source/charts/04-alloc-bytes.png) | Managed bytes/op (Development) |
+| [`05-latency-p50-p99`](results/activity-source/charts/05-latency-p50-p99.png) | Single-thread p50 / p99 |
+
 ### Decision for the Unity hot path
 
 ActivitySource is not a substitute for the native core on Unity's hot path. It is 13 to 16× slower on the fair comparisons, allocates on every sampled span and also when Sample returns None, and its frame loop is well above 100 µs at p99. It remains a reasonable choice on a .NET server where DiagnosticSource is already loaded and GC is budgeted for. The native core stays the candidate for the Unity runtime; Activity bridging, if needed, belongs beside the exporter (Phase 4), not on the recording path. This comparison does not change the Phase 1 baseline.
