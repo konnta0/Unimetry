@@ -6,9 +6,9 @@
   "description": "Unity crash, error, event, trace, and metrics telemetry exported as OpenTelemetry over OTLP/HTTP.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/konnta0/unimetry.git"
+    "url": "https://github.com/konnta0/Unimetry.git"
   },
-  "documentationUrl": "https://github.com/konnta0/unimetry#readme",
+  "documentationUrl": "https://github.com/konnta0/Unimetry#readme",
   "dependencies": {
     "com.unity.nuget.mono-cecil": "1.11.4"
   },

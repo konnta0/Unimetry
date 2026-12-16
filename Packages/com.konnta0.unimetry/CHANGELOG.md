@@ -89,13 +89,13 @@ Notable changes to Unimetry are documented in this file.
 
 - Added `UnimetryOptions.CaptureBuiltInMetrics` and the matching `UnimetrySettings` field. It defaults to enabled; disabling it stops and omits the built-in FPS, managed memory, and startup gauges without disabling application metrics.
 
-[Unreleased]: https://github.com/konnta0/unimetry/compare/v0.14.0...HEAD
-[0.14.0]: https://github.com/konnta0/unimetry/compare/v0.13.0...v0.14.0
-[0.13.0]: https://github.com/konnta0/unimetry/compare/v0.12.0...v0.13.0
-[0.12.0]: https://github.com/konnta0/unimetry/compare/v0.11.0...v0.12.0
-[0.11.0]: https://github.com/konnta0/unimetry/compare/v0.10.0...v0.11.0
-[0.10.0]: https://github.com/konnta0/unimetry/compare/v0.9.1...v0.10.0
-[0.9.1]: https://github.com/konnta0/unimetry/compare/v0.9.0...v0.9.1
-[0.9.0]: https://github.com/konnta0/unimetry/compare/v0.8.1...v0.9.0
-[0.8.1]: https://github.com/konnta0/unimetry/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/konnta0/unimetry/compare/v0.7.0...v0.8.0
+[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/konnta0/Unimetry/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/konnta0/Unimetry/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/konnta0/Unimetry/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/konnta0/Unimetry/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/konnta0/Unimetry/compare/v0.9.1...v0.10.0
+[0.9.1]: https://github.com/konnta0/Unimetry/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/konnta0/Unimetry/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/konnta0/Unimetry/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/konnta0/Unimetry/compare/v0.7.0...v0.8.0

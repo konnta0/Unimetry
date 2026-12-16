@@ -60,7 +60,7 @@ v0.14.0 より前はリポジトリ直下が UPM パッケージでした（`?pa
 ```json
 {
   "dependencies": {
-    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
+    "com.konnta0.unimetry": "https://github.com/konnta0/Unimetry.git?path=/Packages/com.konnta0.unimetry"
   }
 }
 ```
@@ -72,7 +72,7 @@ v0.14.0 より前はリポジトリ直下が UPM パッケージでした（`?pa
 ### ローカル sample プロジェクト
 
 ```bash
-git clone https://github.com/konnta0/unimetry.git
+git clone https://github.com/konnta0/Unimetry.git
 ```
 
 Unity Hub で `samples/UnitySample` を開いてください。詳細は [samples/UnitySample/README.ja.md](samples/UnitySample/README.ja.md) を参照。Aspire ダッシュボードへ Unity から要求を送るときは [samples/Aspire](samples/Aspire/README.ja.md) を起動し、Unimetry の endpoint を `http://localhost:18890` にしてください。
@@ -84,7 +84,7 @@ Unity Hub で `samples/UnitySample` を開いてください。詳細は [sample
 ```json
 {
   "dependencies": {
-    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
+    "com.konnta0.unimetry": "https://github.com/konnta0/Unimetry.git?path=/Packages/com.konnta0.unimetry"
   }
 }
 ```

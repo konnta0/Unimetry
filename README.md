@@ -60,7 +60,7 @@ Update `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
+    "com.konnta0.unimetry": "https://github.com/konnta0/Unimetry.git?path=/Packages/com.konnta0.unimetry"
   }
 }
 ```
@@ -72,7 +72,7 @@ Local file embeds should point at `file:../Packages/com.konnta0.unimetry` (or th
 ### Local sample project
 
 ```bash
-git clone https://github.com/konnta0/unimetry.git
+git clone https://github.com/konnta0/Unimetry.git
 ```
 
 Open `samples/UnitySample` in Unity Hub. See [samples/UnitySample/README.md](samples/UnitySample/README.md). To send Unity requests into an Aspire dashboard, start [samples/Aspire](samples/Aspire/README.md) and point Unimetry at `http://localhost:18890`.
@@ -84,7 +84,7 @@ Open `samples/UnitySample` in Unity Hub. See [samples/UnitySample/README.md](sam
 ```json
 {
   "dependencies": {
-    "com.konnta0.unimetry": "https://github.com/konnta0/unimetry.git?path=/Packages/com.konnta0.unimetry"
+    "com.konnta0.unimetry": "https://github.com/konnta0/Unimetry.git?path=/Packages/com.konnta0.unimetry"
   }
 }
 ```
