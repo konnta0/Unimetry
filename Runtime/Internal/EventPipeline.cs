@@ -4,20 +4,45 @@ namespace Unimetry.Internal
     {
         private static volatile EventBuffer buffer;
         private static volatile UnimetryLogWriter writer;
+        private static volatile bool useNative;
 
         public static void Configure(EventBuffer nextBuffer, UnimetryLogWriter nextWriter, bool captureEvents)
         {
+            useNative = false;
             buffer = nextBuffer;
             writer = nextWriter;
             UnimetryEvent.EventEnabled = captureEvents && nextBuffer != null ? 1 : 0;
         }
 
+        /// <summary>
+        /// Routes finished events to the native core. Call only after native init succeeds.
+        /// Does not write the managed <see cref="EventBuffer"/> (no dual send).
+        /// </summary>
+        public static void ConfigureNative(UnimetryLogWriter nextWriter, bool captureEvents)
+        {
+            buffer = null;
+            useNative = captureEvents;
+            writer = nextWriter;
+            UnimetryEvent.EventEnabled = captureEvents ? 1 : 0;
+            if (captureEvents)
+            {
+                NativeRecordBridge.Activate();
+            }
+        }
+
         public static void Publish(EventHandle handle, long endUnixNano)
         {
-            var activeBuffer = buffer;
-            if (activeBuffer != null && handle != null)
+            if (useNative)
             {
-                activeBuffer.WriteHandle(handle, endUnixNano);
+                NativeRecordBridge.EmitEvent(handle, endUnixNano);
+            }
+            else
+            {
+                var activeBuffer = buffer;
+                if (activeBuffer != null && handle != null)
+                {
+                    activeBuffer.WriteHandle(handle, endUnixNano);
+                }
             }
 
             var logWriter = writer;
@@ -39,10 +64,17 @@ namespace Unimetry.Internal
 
         public static void PublishPoint(string name, long unixNano, UnimetrySeverity severity)
         {
-            var activeBuffer = buffer;
-            if (activeBuffer != null)
+            if (useNative)
             {
-                activeBuffer.WritePoint(name, unixNano, severity);
+                NativeRecordBridge.EmitEventPoint(name, unixNano, severity);
+            }
+            else
+            {
+                var activeBuffer = buffer;
+                if (activeBuffer != null)
+                {
+                    activeBuffer.WritePoint(name, unixNano, severity);
+                }
             }
 
             var logWriter = writer;

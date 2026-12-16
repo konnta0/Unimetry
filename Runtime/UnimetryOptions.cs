@@ -9,10 +9,10 @@ namespace Unimetry
     public sealed class UnimetryOptions
     {
         /// <summary>
-        /// Telemetry implementation. Defaults to <see cref="TelemetryBackend.Managed"/>.
-        /// <see cref="TelemetryBackend.Native"/> is opt-in: when the library and export worker start,
-        /// metrics/spans/error-logs use the native record path; events stay managed until native event FFI lands.
-        /// Init or export failure falls back to managed. Native is not the package default.
+        /// Telemetry implementation. Defaults to <see cref="TelemetryBackend.Managed"/> (temporary until
+        /// Native Core is the sole shipping path). <see cref="TelemetryBackend.Native"/> uses the Rust core;
+        /// init or export failure falls back to <see cref="TelemetryBackend.NoOp"/> so the game continues.
+        /// Enum numeric values are stable for Unity serialization.
         /// </summary>
         public TelemetryBackend Backend { get; set; } = TelemetryBackend.Managed;
 
@@ -194,7 +194,7 @@ namespace Unimetry
 
         internal void Validate()
         {
-            if (string.IsNullOrWhiteSpace(Endpoint))
+            if (Backend != TelemetryBackend.NoOp && string.IsNullOrWhiteSpace(Endpoint))
             {
                 throw new InvalidOperationException("Unimetry endpoint must be configured.");
             }

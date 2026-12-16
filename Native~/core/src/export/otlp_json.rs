@@ -1,6 +1,6 @@
 //! Minimal OTLP/HTTP JSON encoding (no protobuf dependency).
 
-use crate::logs::LogRecord;
+use crate::logs::{parse_event_body_ref, LogRecord, FLAG_EVENT};
 use crate::metrics::{Kind, Point};
 use crate::spans::FinishedSpan;
 
@@ -139,6 +139,12 @@ pub fn encode_logs_json(
         if index > 0 {
             out.push(',');
         }
+        if record.flags & FLAG_EVENT != 0 {
+            if let Some(event) = parse_event_body_ref(body) {
+                push_event_record(&mut out, record, &event);
+                continue;
+            }
+        }
         out.push_str(r#"{"timeUnixNano":""#);
         out.push_str(&record.timestamp_unix_nanos.to_string());
         out.push_str(r#"","severityNumber":"#);
@@ -158,6 +164,77 @@ pub fn encode_logs_json(
     }
     out.push_str("]}]}]}");
     out
+}
+
+fn push_event_record(out: &mut String, record: &LogRecord, event: &crate::logs::ParsedEvent<'_>) {
+    let end = record.timestamp_unix_nanos;
+    let start = event.start_unix_nanos;
+    let duration = end.saturating_sub(start);
+    out.push_str(r#"{"timeUnixNano":""#);
+    out.push_str(&start.to_string());
+    out.push_str(r#"","observedTimeUnixNano":""#);
+    out.push_str(&end.to_string());
+    out.push_str(r#"","severityNumber":"#);
+    out.push_str(&record.severity.to_string());
+    out.push_str(r#","severityText":""#);
+    out.push_str(severity_text(record.severity));
+    out.push_str(r#"","eventName":""#);
+    push_json_string(out, event.name);
+    out.push_str(r#"","body":{"stringValue":""#);
+    push_json_string(out, event.name);
+    out.push_str(r#""},"attributes":[{"key":"unimetry.event.duration_ns","value":{"intValue":""#);
+    out.push_str(&duration.to_string());
+    out.push_str(r#""}}"#);
+    for (kind, key, text, bits) in &event.attributes {
+        out.push_str(r#",{"key":""#);
+        push_json_string(out, key);
+        out.push_str(r#"","value":{"#);
+        match *kind {
+            0 => {
+                out.push_str(r#""stringValue":""#);
+                push_json_string(out, text.unwrap_or(""));
+                out.push('"');
+            }
+            1 => {
+                out.push_str(r#""intValue":""#);
+                out.push_str(&(*bits as i64).to_string());
+                out.push('"');
+            }
+            2 => {
+                out.push_str(r#""doubleValue":"#);
+                out.push_str(&format_f64(f64::from_bits(*bits)));
+            }
+            3 => {
+                out.push_str(r#""boolValue":"#);
+                out.push_str(if *bits != 0 { "true" } else { "false" });
+            }
+            _ => {
+                out.push_str(r#""stringValue":"""#);
+            }
+        }
+        out.push_str(r#"}}"#);
+    }
+    out.push(']');
+    if (record.trace_high | record.trace_low) != 0 {
+        out.push_str(r#","traceId":""#);
+        push_hex_u128(out, record.trace_high, record.trace_low);
+        out.push_str(r#"","spanId":""#);
+        push_hex_u64(out, record.span_id);
+        out.push('"');
+    }
+    out.push('}');
+}
+
+fn severity_text(severity: u32) -> &'static str {
+    match severity {
+        1 => "TRACE",
+        5 => "DEBUG",
+        9 => "INFO",
+        13 => "WARN",
+        17 => "ERROR",
+        21 => "FATAL",
+        _ => "INFO",
+    }
 }
 
 fn status_code(status: u32) -> u32 {
@@ -269,5 +346,38 @@ mod tests {
         let logs = encode_logs_json(&[(record, body.as_slice())], "game");
         assert!(logs.contains("hello"));
         assert!(logs.contains("resourceLogs"));
+    }
+
+    #[test]
+    fn encodes_an_event_log_record() {
+        use crate::logs::{Logs, LogConfig, FLAG_EVENT};
+        use crate::metrics::{Attr, AttrValue};
+
+        let logs = Logs::new(LogConfig {
+            shards: 1,
+            queue_per_shard: 4,
+            max_message_bytes: 256,
+        });
+        let name: Vec<u16> = "quest.clear".encode_utf16().collect();
+        let attrs = [Attr {
+            key: "region",
+            value: AttrValue::Str("eu"),
+        }];
+        let record = LogRecord {
+            severity: 9,
+            timestamp_unix_nanos: 50,
+            flags: FLAG_EVENT,
+            ..LogRecord::default()
+        };
+        logs.emit_event(0, &record, &name, 10, &attrs).unwrap();
+        let mut body = [0u8; 256];
+        let got = logs.pop(&mut body).unwrap();
+        let length = (got.body_len as usize).min(body.len());
+        let json = encode_logs_json(&[(got, &body[..length])], "game");
+        assert!(json.contains(r#""eventName":"quest.clear""#));
+        assert!(json.contains(r#""timeUnixNano":"10""#));
+        assert!(json.contains(r#""observedTimeUnixNano":"50""#));
+        assert!(json.contains("unimetry.event.duration_ns"));
+        assert!(json.contains(r#""stringValue":"eu""#));
     }
 }

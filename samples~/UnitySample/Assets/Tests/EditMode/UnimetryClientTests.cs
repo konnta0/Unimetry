@@ -63,9 +63,9 @@ namespace Unimetry.Tests
         }
 
         [Test]
-        public void Initialize_NativeBackend_FallsBackOrAttachesWithoutFailingPipelines()
+        public void Initialize_NativeBackend_FallsBackToNoOpOrAttachesWithoutFailingGame()
         {
-            // Package builds do not ship unimetry_core → Managed + reason.
+            // Package builds do not ship unimetry_core → NoOp + reason (not Managed).
             // Sample with a loaded dylib → ActiveBackend = Native and empty fallback reason.
             // Either way, Initialize must not throw and public APIs must remain usable.
             UnimetryClient.Initialize(new UnimetryOptions
@@ -84,7 +84,7 @@ namespace Unimetry.Tests
             }
             else
             {
-                Assert.AreEqual(TelemetryBackend.Managed, UnimetryClient.ActiveBackend);
+                Assert.AreEqual(TelemetryBackend.NoOp, UnimetryClient.ActiveBackend);
                 Assert.IsFalse(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
             }
 
@@ -95,6 +95,23 @@ namespace Unimetry.Tests
                 {
                 }
             });
+            Assert.DoesNotThrow(() =>
+                UnimetryClient.Report(new InvalidOperationException("noop path must not throw")));
+        }
+
+        [Test]
+        public void Initialize_ExplicitNoOp_DoesNotRequireEndpoint()
+        {
+            UnimetryClient.Initialize(new UnimetryOptions
+            {
+                Backend = TelemetryBackend.NoOp,
+                Endpoint = string.Empty,
+                ServiceName = "unimetry-noop-test",
+            });
+
+            Assert.IsTrue(UnimetryClient.IsInitialized);
+            Assert.AreEqual(TelemetryBackend.NoOp, UnimetryClient.ActiveBackend);
+            Assert.DoesNotThrow(() => UnimetryClient.Report(new Exception("ignored")));
         }
 
         [Test]

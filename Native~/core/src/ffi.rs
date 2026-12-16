@@ -13,7 +13,7 @@ use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 5;
+pub const ABI_VERSION: u32 = 6;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -577,6 +577,32 @@ pub unsafe extern "C" fn unimetry_baggage_read(
     }))
 }
 
+// ---- events ------------------------------------------------------------------------------
+
+/// Queues a finished Unimetry event on the log arena (`FLAG_EVENT`).
+/// `record.timestamp_unix_nanos` is the end time (zero means now). `name_len` counts UTF-16 units.
+/// Attributes use the same `AttrRaw` layout as metrics (max [`MAX_RAW_ATTRIBUTES`]).
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_event_emit(
+    record: *const LogRecordRaw,
+    name_ptr: *const u16,
+    name_len: i32,
+    start_unix_nanos: u64,
+    attributes: *const AttrRaw,
+    attribute_count: i32,
+) -> i32 {
+    code(run(|engine| {
+        let record = log_record(read_in(record)?);
+        let name = units(name_ptr, name_len)?;
+        if name.is_empty() {
+            return Err(ERR_ARGUMENT);
+        }
+        let mut storage = [EMPTY; MAX_RAW_ATTRIBUTES];
+        let count = convert_attributes(attributes, attribute_count, &mut storage)?;
+        engine.event_emit(&record, name, start_unix_nanos, &storage[..count])
+    }))
+}
+
 // ---- logs --------------------------------------------------------------------------------
 
 /// Queues a log record whose message is UTF-8. A zero timestamp means now.
@@ -699,7 +725,8 @@ fn log_record(raw: LogRecordRaw) -> LogRecord {
         trace_low: raw.trace_low,
         span_id: raw.span_id,
         severity: raw.severity,
-        flags: 0,
+        // Caller flags other than truncation/event are ignored; emit paths set those.
+        flags: raw.flags & !crate::logs::FLAG_TRUNCATED,
         body_len: 0,
     }
 }

@@ -27,6 +27,11 @@ namespace Unimetry.Internal
         {
             lock (Gate)
             {
+                if (active)
+                {
+                    return;
+                }
+
                 Instruments.Clear();
                 EmptySeries.Clear();
                 SpanNames.Clear();
@@ -152,6 +157,150 @@ namespace Unimetry.Internal
             {
                 NativeCoreFfi.unimetry_log_emit_utf16(&record, (ushort*)chars, message.Length);
             }
+        }
+
+        /// <summary>
+        /// Queues a finished event on the native log arena (<c>FLAG_EVENT</c>).
+        /// </summary>
+        internal static void EmitEvent(EventHandle handle, long endUnixNano)
+        {
+            if (!active || handle == null || string.IsNullOrEmpty(handle.Name))
+            {
+                return;
+            }
+
+            var tags = BuildEventTags(handle, out var tagCount);
+            EmitEventCore(
+                handle.Name,
+                (ulong)handle.StartUnixNano,
+                (ulong)endUnixNano,
+                (uint)handle.ResolvedSeverity(),
+                tags,
+                tagCount);
+        }
+
+        /// <summary>
+        /// Queues a point-in-time event (start equals end).
+        /// </summary>
+        internal static void EmitEventPoint(string name, long unixNano, UnimetrySeverity severity)
+        {
+            if (!active || string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            var tags = BuildPointTags(out var tagCount);
+            EmitEventCore(name, (ulong)unixNano, (ulong)unixNano, (uint)severity, tags, tagCount);
+        }
+
+        private static void EmitEventCore(
+            string name,
+            ulong startUnixNano,
+            ulong endUnixNano,
+            uint severity,
+            EventTag[] tags,
+            int tagCount)
+        {
+            var encoding = Encoding.UTF8;
+            var needed = 0;
+            for (var index = 0; index < tagCount; index++)
+            {
+                var tag = tags[index];
+                needed += encoding.GetMaxByteCount(tag.Key == null ? 0 : tag.Key.Length);
+                if (tag.Kind == EventTagKind.String)
+                {
+                    needed += encoding.GetMaxByteCount(tag.Text == null ? 0 : tag.Text.Length);
+                }
+            }
+
+            var heap = needed == 0 ? Array.Empty<byte>() : new byte[needed];
+            var attrs = stackalloc NativeCoreFfi.AttrRaw[tagCount == 0 ? 1 : tagCount];
+            var record = new NativeCoreFfi.LogRecordRaw
+            {
+                TimestampUnixNanos = endUnixNano,
+                Severity = severity,
+            };
+            fixed (byte* basePointer = heap)
+            fixed (char* nameChars = name)
+            {
+                var used = 0;
+                var valid = 0;
+                for (var index = 0; index < tagCount; index++)
+                {
+                    var tag = tags[index];
+                    if (string.IsNullOrEmpty(tag.Key))
+                    {
+                        continue;
+                    }
+
+                    if (tag.Kind == EventTagKind.String && tag.Text == null)
+                    {
+                        continue;
+                    }
+
+                    var item = new NativeCoreFfi.AttrRaw
+                    {
+                        Kind = ToNativeAttrKind(tag.Kind),
+                        Bits = unchecked((ulong)tag.Bits),
+                        Key = basePointer + used,
+                    };
+                    item.KeyLen = (uint)EncodeUtf8(encoding, tag.Key, basePointer + used);
+                    used += (int)item.KeyLen;
+                    if (tag.Kind == EventTagKind.String)
+                    {
+                        item.Text = basePointer + used;
+                        item.TextLen = (uint)EncodeUtf8(encoding, tag.Text, basePointer + used);
+                        used += (int)item.TextLen;
+                        item.Bits = 0;
+                    }
+
+                    attrs[valid++] = item;
+                }
+
+                NativeCoreFfi.unimetry_event_emit(
+                    &record,
+                    (ushort*)nameChars,
+                    name.Length,
+                    startUnixNano,
+                    attrs,
+                    valid);
+            }
+        }
+
+        private static EventTag[] BuildEventTags(EventHandle handle, out int count)
+        {
+            // Duration is derived at OTLP encode time from start (body) and end (record timestamp).
+            var capacity = EventBuffer.MaxTags + EventAttributes.MaxCount + 4;
+            var tags = new EventTag[capacity];
+            count = 0;
+            if (!string.IsNullOrEmpty(handle.ExceptionType))
+            {
+                tags[count++] = EventTag.FromString("exception.type", handle.ExceptionType ?? string.Empty);
+                tags[count++] = EventTag.FromString("exception.message", handle.ExceptionMessage ?? string.Empty);
+                tags[count++] = EventTag.FromString("exception.stacktrace", handle.ExceptionStack ?? string.Empty);
+                tags[count++] = EventTag.FromBool("exception.escaped", handle.ExceptionEscaped);
+            }
+
+            var tagCount = handle.TagCount;
+            if (handle.Tags != null && tagCount > handle.Tags.Length)
+            {
+                tagCount = handle.Tags.Length;
+            }
+
+            for (var index = 0; index < tagCount && count < tags.Length; index++)
+            {
+                tags[count++] = handle.Tags[index];
+            }
+
+            count += EventAttributes.CopyMissing(tags, count, tags.Length - count);
+            return tags;
+        }
+
+        private static EventTag[] BuildPointTags(out int count)
+        {
+            var tags = new EventTag[EventAttributes.MaxCount];
+            count = EventAttributes.CopyMissing(tags, 0, tags.Length);
+            return tags;
         }
 
         private static void Record(

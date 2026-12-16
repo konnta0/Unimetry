@@ -76,6 +76,15 @@ namespace Unimetry.Internal
             int textLen);
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_emit(
+            LogRecordRaw* record,
+            ushort* namePtr,
+            int nameLen,
+            ulong startUnixNanos,
+            AttrRaw* attributes,
+            int attributeCount);
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_export_start_callback(ExportConfigRaw* config, UIntPtr send);
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

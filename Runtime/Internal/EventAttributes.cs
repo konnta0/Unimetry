@@ -132,6 +132,40 @@ namespace Unimetry.Internal
             }
         }
 
+        /// <summary>
+        /// Copies common tags that are not already present in <paramref name="destination"/>
+        /// starting at <paramref name="offset"/>. Returns how many were written.
+        /// </summary>
+        public static int CopyMissing(EventTag[] destination, int offset, int capacity)
+        {
+            if (destination == null || capacity <= 0 || offset < 0 || offset >= destination.Length)
+            {
+                return 0;
+            }
+
+            if (capacity > destination.Length - offset)
+            {
+                capacity = destination.Length - offset;
+            }
+
+            lock (Gate)
+            {
+                var copied = 0;
+                for (var index = 0; index < count && copied < capacity; index++)
+                {
+                    if (ContainsKey(destination, offset, Items[index].Key))
+                    {
+                        continue;
+                    }
+
+                    destination[offset + copied] = Items[index];
+                    copied++;
+                }
+
+                return copied;
+            }
+        }
+
         private static void Set(EventTag tag)
         {
             lock (Gate)

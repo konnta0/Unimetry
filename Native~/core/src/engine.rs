@@ -402,6 +402,22 @@ impl Engine {
         self.logs.emit_utf16(self.shard(), &stamped, text)
     }
 
+    /// Queues a finished Unimetry event on the log arena with [`crate::logs::FLAG_EVENT`].
+    /// `record.timestamp_unix_nanos` is the end time; `start_unix_nanos` is packed in the body.
+    pub fn event_emit(
+        &self,
+        record: &LogRecord,
+        name: &[u16],
+        start_unix_nanos: u64,
+        attributes: &[Attr],
+    ) -> Result<(), i32> {
+        self.require_running()?;
+        crate::logs::validate_severity(record.severity)?;
+        let stamped = self.stamp(record);
+        self.logs
+            .emit_event(self.shard(), &stamped, name, start_unix_nanos, attributes)
+    }
+
     fn stamp(&self, record: &LogRecord) -> LogRecord {
         let mut stamped = *record;
         if stamped.timestamp_unix_nanos == 0 {

@@ -34,8 +34,10 @@ namespace Unimetry.Internal
             resourceState = new ResourceState(options);
             queue = new PersistentQueue(options.MaxQueueSize);
             exporter = new OtlpExporter(options);
-            eventBuffer = new EventBuffer(options.MaxEventBuffer, resourceState, options.Sanitizer);
-            // Native backend records metrics in-process; skip the managed buffer to avoid dual export.
+            // Native backend records events/metrics in-process; skip managed buffers to avoid dual export.
+            eventBuffer = pipelineBackend == TelemetryBackend.Native
+                ? null
+                : new EventBuffer(options.MaxEventBuffer, resourceState, options.Sanitizer);
             metricBuffer = pipelineBackend == TelemetryBackend.Native
                 ? null
                 : new MetricBuffer(
@@ -67,10 +69,9 @@ namespace Unimetry.Internal
             }
 
             started = true;
-            // Events stay on the managed EventBuffer until native event FFI lands (stage 2).
-            EventPipeline.Configure(eventBuffer, options.LogWriter, options.CaptureEvents);
             if (pipelineBackend == TelemetryBackend.Native)
             {
+                EventPipeline.ConfigureNative(options.LogWriter, options.CaptureEvents);
                 MetricPipeline.ConfigureNative(options.CaptureMetrics);
                 if (options.ExportErrorSpans)
                 {
@@ -84,6 +85,7 @@ namespace Unimetry.Internal
             }
             else
             {
+                EventPipeline.Configure(eventBuffer, options.LogWriter, options.CaptureEvents);
                 MetricPipeline.Configure(metricBuffer, options.CaptureMetrics);
                 TraceContext.SetSpanRecorder(EnqueueSpan, resourceState.Capture);
             }
@@ -102,8 +104,8 @@ namespace Unimetry.Internal
             }
 
             errorCapture.Start();
-            // Managed flusher still drains events + legacy/crash queue. Metrics/spans/logs for Native
-            // go through NativeExportTransport (started before this runtime when ActiveBackend is Native).
+            // Managed flusher still drains the legacy/crash queue (and managed event/metric buffers when
+            // Backend is Managed). Native signals go through NativeExportTransport.
             flusher.Start();
         }
 

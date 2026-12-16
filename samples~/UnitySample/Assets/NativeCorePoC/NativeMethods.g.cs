@@ -192,6 +192,14 @@ namespace Unimetry.NativeCore
         internal static extern int unimetry_baggage_read(uint id, byte* @out, int capacity, int* out_len);
 
         /// <summary>
+        ///  Queues a finished Unimetry event on the log arena (`FLAG_EVENT`).
+        ///  `record.timestamp_unix_nanos` is the end time (zero means now). `name_len` counts UTF-16 units.
+        ///  Attributes use the same `AttrRaw` layout as metrics (max [`MAX_RAW_ATTRIBUTES`]).
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_event_emit", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_emit(LogRecordRaw* record, ushort* name_ptr, int name_len, ulong start_unix_nanos, AttrRaw* attributes, int attribute_count);
+
+        /// <summary>
         ///  Queues a log record whose message is UTF-8. A zero timestamp means now.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_log_emit_utf8", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -470,23 +470,25 @@ Span latency with exporter on (same player runs): p50 / p99 about **100–200 / 
 
 IL2CPP Development, `results/phase5-dev-alloc/` (see `QUALITY.md`). Positive control proves the probe works. Steady record-path managed GC.Alloc is **0** with exporter off and on; native alloc appears only on the export worker when encoding. Development frame timings are diagnostic only — Release numbers above remain the pass/fail source.
 
-# Phase 6: production migration (in progress)
+# Phase 6: Native Core unification (in progress)
 
 Single-thread performance optimization is **closed**; preserve the Release baselines above.
 
-Started (not defaulted):
+**Direction:** Rust Native Core becomes the sole implementation. Managed is temporary. Native init failure → **NoOp** (game continues). WebGL → NoOp. No dual-backend abstraction layers. See `QUALITY.md` / `DISTRIBUTION.md`.
 
-- ACK-based durable disk queue (`peek` + `ack_front`) for at-least-once toward the sink API except capacity drop (`QUALITY.md`, `export/disk.rs`)
-- Opt-in `TelemetryBackend`: on success, Public API metrics/spans/error-logs use native record + callback export; events stay managed; managed metrics POST is skipped to prevent dual send
-- Init/export failure → managed fallback; `ActiveBackend` reflects the pipeline actually used
-- Domain reload / quit shuts down native (`NativeCoreDomainReload`)
-- Persistence paths separated (`NativePersistence`); native disk encryption still pending
-- Distribution rules in `DISTRIBUTION.md` (do not ship `unimetry_core` in the package by default yet)
-- BUILD-ONLY platforms are not treated as runtime-verified
+Started:
 
-Still open before defaulting Native: native events FFI, native disk encryption, public-API IL2CPP Release benches (preserve existing baselines; no single-thread optimize), dual-backend EditMode suite, device runtime beyond BUILD-ONLY, package binary layout + size recording.
+- ACK-based durable disk queue (`peek` + `ack_front`) except capacity drop
+- Opt-in Native: Public API metrics/spans/error-logs/events on success (`unimetry_event_emit`, ABI 6)
+- Native init/export failure → `TelemetryBackend.NoOp` + reason (not Managed fallback)
+- Domain reload / quit shuts down native
+- Persistence paths separated; durable files not deleted on NoOp
+- ActivitySource charts labeled Unimetry (`results/activity-source/charts/`)
+- BUILD-ONLY ≠ runtime verified
 
-ActivitySource/Meter comparison remains an independent task. 4-thread target is kept without further optimization for now.
+Still open before deleting Managed / sole-Native ship: UMQ1 migrator, disk encryption decision, package `unimetry_core`, device runtime past BUILD-ONLY, public-API IL2CPP Release regression (incl. events), ActivitySource re-verify via Public API. Development GC.Alloc re-measure and durable failure-matrix expansion remain **on hold**.
+
+4-thread target is kept without further optimization for now.
 
 ## Comparison with System.Diagnostics.ActivitySource
 

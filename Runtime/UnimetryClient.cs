@@ -15,6 +15,7 @@ namespace Unimetry
     {
         private static readonly object Gate = new();
         private static UnimetryRuntime runtime;
+        private static bool sessionActive;
         private static bool shuttingDown;
         private static TelemetryBackend activeBackend = TelemetryBackend.Managed;
         private static string backendFallbackReason = string.Empty;
@@ -24,7 +25,8 @@ namespace Unimetry
 #endif
 
         /// <summary>
-        /// Gets whether Unimetry has been initialized.
+        /// Gets whether <see cref="Initialize"/> completed for this process session.
+        /// True for Managed, Native, and <see cref="TelemetryBackend.NoOp"/> (including Native init failure).
         /// </summary>
         public static bool IsInitialized
         {
@@ -32,14 +34,14 @@ namespace Unimetry
             {
                 lock (Gate)
                 {
-                    return runtime != null;
+                    return sessionActive;
                 }
             }
         }
 
         /// <summary>
         /// Backend actually running after <see cref="Initialize"/>. May differ from
-        /// <see cref="UnimetryOptions.Backend"/> when native init fails and managed is used.
+        /// <see cref="UnimetryOptions.Backend"/> when Native init fails (<see cref="TelemetryBackend.NoOp"/>).
         /// </summary>
         public static TelemetryBackend ActiveBackend
         {
@@ -53,7 +55,8 @@ namespace Unimetry
         }
 
         /// <summary>
-        /// When native was requested but managed is active, explains why. Empty when no fallback occurred.
+        /// When Native was requested but <see cref="ActiveBackend"/> is <see cref="TelemetryBackend.NoOp"/>,
+        /// explains why. Empty when no fallback occurred.
         /// </summary>
         public static string BackendFallbackReason
         {
@@ -68,6 +71,8 @@ namespace Unimetry
 
         /// <summary>
         /// Initializes Unimetry with the supplied options and starts automatic error capture.
+        /// Native init or export failure activates <see cref="TelemetryBackend.NoOp"/> without throwing
+        /// so the game continues; durable queue files are left in place.
         /// </summary>
         /// <param name="options">Runtime configuration.</param>
         public static void Initialize(UnimetryOptions options)
@@ -82,32 +87,44 @@ namespace Unimetry
             var requested = options.Backend;
             var fallbackReason = string.Empty;
             var pipelineBackend = TelemetryBackend.Managed;
+
+            if (requested == TelemetryBackend.NoOp)
+            {
+                ActivateNoOp(string.Empty);
+                return;
+            }
+
             if (requested == TelemetryBackend.Native)
             {
-                // Opt-in only. Default shipping backend remains Managed.
+                // Target path is Native Core only long-term. Until Managed is deleted, Managed remains
+                // available when explicitly requested. Native failure → NoOp (not Managed).
                 if (!Internal.NativeCoreHost.TryInitialize(out var nativeReason))
                 {
-                    fallbackReason = nativeReason;
+                    ActivateNoOp(nativeReason);
                     UnityEngine.Debug.LogWarning(
-                        "[Unimetry] Native backend unavailable (" + nativeReason + "); using managed runtime.");
+                        "[Unimetry] Native backend unavailable (" + nativeReason +
+                        "); telemetry is NoOp so the game can continue.");
+                    return;
                 }
-                else if (!Internal.NativeExportTransport.TryStart(options, out var exportReason))
+
+                if (!Internal.NativeExportTransport.TryStart(options, out var exportReason))
                 {
                     Internal.NativeCoreHost.Shutdown();
-                    fallbackReason = "native_export_start_failed: " + exportReason;
+                    var reason = "native_export_start_failed: " + exportReason;
+                    ActivateNoOp(reason);
                     UnityEngine.Debug.LogWarning(
-                        "[Unimetry] Native export failed to start (" + exportReason + "); using managed runtime.");
+                        "[Unimetry] Native export failed to start (" + exportReason +
+                        "); telemetry is NoOp so the game can continue.");
+                    return;
                 }
-                else
-                {
-                    pipelineBackend = TelemetryBackend.Native;
-                }
+
+                pipelineBackend = TelemetryBackend.Native;
             }
 
             UnimetryRuntime created;
             lock (Gate)
             {
-                if (runtime != null)
+                if (sessionActive)
                 {
                     throw new InvalidOperationException("Unimetry is already initialized.");
                 }
@@ -119,6 +136,7 @@ namespace Unimetry
 #endif
                 activeBackend = pipelineBackend;
                 backendFallbackReason = fallbackReason ?? string.Empty;
+                sessionActive = true;
                 Volatile.Write(ref runtime, created);
             }
 
@@ -127,7 +145,7 @@ namespace Unimetry
 
         /// <summary>
         /// Records a breadcrumb for the next native-crash artifact.
-        /// Does nothing when Unimetry is not initialized or <see cref="UnimetryOptions.CaptureNativeCrashes"/> is false.
+        /// Does nothing when Unimetry is not initialized, is NoOp, or <see cref="UnimetryOptions.CaptureNativeCrashes"/> is false.
         /// </summary>
         /// <param name="message">Short description. Newlines are replaced with spaces and the text is truncated.</param>
         public static void AddBreadcrumb(string message)
@@ -137,23 +155,41 @@ namespace Unimetry
 
         /// <summary>
         /// Reports an exception or message explicitly.
+        /// No-ops when the active backend is <see cref="TelemetryBackend.NoOp"/>.
         /// </summary>
         /// <param name="exception">Exception to report.</param>
         /// <param name="message">Optional override message.</param>
         public static void Report(Exception exception, string message = null)
         {
-            var activeRuntime = GetRuntimeOrThrow();
+            var activeRuntime = TryGetRuntime();
+            if (activeRuntime == null)
+            {
+                EnsureSessionAllowsSoftApis();
+                return;
+            }
+
             activeRuntime.ReportManual(exception, message);
         }
 
         /// <summary>
         /// Flushes queued telemetry to the configured OTLP endpoint.
+        /// Completes immediately when the active backend is <see cref="TelemetryBackend.NoOp"/>.
         /// </summary>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>A task that completes when the flush attempt finishes.</returns>
         public static Task FlushAsync(CancellationToken cancellationToken = default)
         {
-            var current = GetRuntimeOrThrow();
+            var current = TryGetRuntime();
+            if (current == null)
+            {
+                EnsureSessionAllowsSoftApis();
+#if UNIMETRY_UNITASK
+                return Task.CompletedTask;
+#else
+                return Task.CompletedTask;
+#endif
+            }
+
 #if UNIMETRY_UNITASK
             return FlushOnMainThreadAsync(current, cancellationToken).AsTask();
 #else
@@ -170,7 +206,14 @@ namespace Unimetry
         /// <returns>A UniTask that completes when the flush attempt finishes.</returns>
         public static UniTask FlushUniTaskAsync(CancellationToken cancellationToken = default)
         {
-            return FlushOnMainThreadAsync(GetRuntimeOrThrow(), cancellationToken);
+            var current = TryGetRuntime();
+            if (current == null)
+            {
+                EnsureSessionAllowsSoftApis();
+                return UniTask.CompletedTask;
+            }
+
+            return FlushOnMainThreadAsync(current, cancellationToken);
         }
 
         private static async UniTask FlushOnMainThreadAsync(
@@ -187,10 +230,18 @@ namespace Unimetry
         /// Sets or replaces a resource attribute for telemetry recorded after this call.
         /// Passing <see langword="null"/> removes the attribute. Already queued records retain
         /// the resource snapshot captured when they were recorded.
+        /// No-ops when the active backend is <see cref="TelemetryBackend.NoOp"/>.
         /// </summary>
         public static void SetResourceAttribute(string key, string value)
         {
-            GetRuntimeOrThrow().SetResourceAttribute(key, value);
+            var activeRuntime = TryGetRuntime();
+            if (activeRuntime == null)
+            {
+                EnsureSessionAllowsSoftApis();
+                return;
+            }
+
+            activeRuntime.SetResourceAttribute(key, value);
         }
 
         /// <summary>
@@ -235,7 +286,7 @@ namespace Unimetry
                 }
 
                 current = runtime;
-                if (current != null)
+                if (sessionActive)
                 {
                     shuttingDown = true;
                 }
@@ -243,8 +294,7 @@ namespace Unimetry
 
             if (current == null)
             {
-                Internal.EventPipeline.Configure(null, null, false);
-                Internal.MetricPipeline.Configure(null, false);
+                ClearSession();
                 return;
             }
 
@@ -265,6 +315,7 @@ namespace Unimetry
 
                         current.Dispose();
                         Internal.NativeCoreHost.Shutdown();
+                        sessionActive = false;
                         activeBackend = TelemetryBackend.Managed;
                         backendFallbackReason = string.Empty;
                     }
@@ -303,21 +354,65 @@ namespace Unimetry
                 }
 
                 Internal.NativeCoreHost.Shutdown();
+                sessionActive = false;
                 activeBackend = TelemetryBackend.Managed;
                 backendFallbackReason = string.Empty;
             }
         }
 
-        private static UnimetryRuntime GetRuntimeOrThrow()
+        private static void ActivateNoOp(string reason)
         {
             lock (Gate)
             {
-                if (runtime == null)
+                if (sessionActive)
+                {
+                    throw new InvalidOperationException("Unimetry is already initialized.");
+                }
+
+                // Ensure record APIs stay disabled; do not start managed pipelines or native export.
+                Internal.EventPipeline.Configure(null, null, false);
+                Internal.MetricPipeline.Configure(null, false);
+                Internal.TraceContext.Clear();
+                Volatile.Write(ref runtime, null);
+                activeBackend = TelemetryBackend.NoOp;
+                backendFallbackReason = reason ?? string.Empty;
+                sessionActive = true;
+            }
+        }
+
+        private static void ClearSession()
+        {
+            lock (Gate)
+            {
+                Internal.EventPipeline.Configure(null, null, false);
+                Internal.MetricPipeline.Configure(null, false);
+                Internal.NativeCoreHost.Shutdown();
+                Volatile.Write(ref runtime, null);
+                sessionActive = false;
+                activeBackend = TelemetryBackend.Managed;
+                backendFallbackReason = string.Empty;
+                shuttingDown = false;
+            }
+        }
+
+        private static UnimetryRuntime TryGetRuntime()
+        {
+            return Volatile.Read(ref runtime);
+        }
+
+        private static void EnsureSessionAllowsSoftApis()
+        {
+            lock (Gate)
+            {
+                if (!sessionActive)
                 {
                     throw new InvalidOperationException("Unimetry has not been initialized.");
                 }
 
-                return runtime;
+                if (activeBackend != TelemetryBackend.NoOp)
+                {
+                    throw new InvalidOperationException("Unimetry has not been initialized.");
+                }
             }
         }
 

@@ -1,8 +1,23 @@
 # Native core quality verification
 
-Performance targets and Release numbers live in `BENCHMARKS.md`. Distribution rules live in `DISTRIBUTION.md`. This file tracks reliability, memory safety, bounded resources, platform coverage, and Phase 6 migration gates.
+Performance targets and Release numbers live in `BENCHMARKS.md`. Distribution rules live in `DISTRIBUTION.md`. This file tracks reliability, memory safety, bounded resources, platform coverage, and the Native Core unification program.
 
-The **default shipping path remains managed**. Native is opt-in and not production-defaulted.
+## Product direction (unification)
+
+Unimetry converges on **Rust Native Core** as the only long-term implementation. Managed / Native dual backends are temporary scaffolding, not a permanent product shape.
+
+| Rule | Policy |
+| --- | --- |
+| End state | Single Native Record / Export pipeline behind the existing Public API |
+| Init failure | **`TelemetryBackend.NoOp`** — game continues; telemetry APIs no-op; do not throw |
+| Managed fallback | **Abolished for Native failures.** Explicit `Backend = Managed` remains until Managed code is deleted after gates |
+| Dual-only abstractions | Do **not** add interfaces or layers solely to keep two backends alive |
+| Durable data | Never delete unsent managed or native queue files on switch / failure |
+| WebGL / no-native platforms | **NoOp** (document in `DISTRIBUTION.md`). Do not keep Managed as a WebGL-only backend |
+| Managed deletion | Only after feature parity, platform device verification, package shipping, public-API perf regression, and ActivitySource re-check via Public API |
+| Held work | Development GC.Alloc re-verification and durable-queue failure-matrix expansion remain **on hold** |
+
+Enum stability: `Managed = 0`, `Native = 1`, `NoOp = 2` — do not renumber.
 
 ## Status
 
@@ -10,22 +25,50 @@ The **default shipping path remains managed**. Native is opt-in and not producti
 | --- | --- | --- | --- |
 | Exporter ON/OFF same-binary frames (Release) | — | Done | `results/phase5-off-on-30s/` |
 | 590 µs p99 reproducibility | — | Done (not reproduced) | `BENCHMARKS.md` Phase 5 |
-| IL2CPP Development GC.Alloc | P0 | Done | `results/phase5-dev-alloc/` |
+| IL2CPP Development GC.Alloc | P0 | Done (re-verify **on hold**) | `results/phase5-dev-alloc/` |
 | Queue overflow (Rust + Unity/FFI + HR ticks) | P0 | Done | Phase5 `queue_overflow` / `queue_overflow_hr` |
 | Durable queue ACK (at-least-once except capacity drop) | P0 | Done | `export/disk` peek+ack; worker flush |
+| Durable failure-matrix expansion | P0 | **On hold** | Per owner direction |
 | Disk full / oversize / write reject | P0 | Done | `push_rejects_when_batch_exceeds_budget`, drop-oldest |
 | Shutdown during export | P0 | Done | `stop_while_exporting_joins_without_deadlock` |
 | Platform matrix vocabulary | P0 | Done | BUILD-ONLY ≠ runtime verified |
-| Backend switch + init fallback | P0 | Done | `TelemetryBackend`, `NativeCoreHost`, client test |
+| Native fail → NoOp (not Managed) | P0 | Done | `TelemetryBackend.NoOp`, client init |
 | Domain reload native shutdown | P0 | Done | `NativeCoreDomainReload` |
-| Native record/export pipelines (opt-in) | P0 | In progress | Metrics/spans/error-logs native; events still managed; not default |
-| Persistence path policy (no delete on switch) | P0 | Defined | `NativePersistence`; encryption for native disk still pending |
-| ActivitySource / Meter comparison | P2 | Independent task | Existing `results/activity-source/` |
+| Native metrics/spans/error-logs (opt-in) | P0 | Done | Public API on Native success |
+| Events Native FFI | P0 | Done | `unimetry_event_emit` + `FLAG_EVENT` on log arena (ABI 6); Dispose/Write → one FFI |
+| Persistence path policy (no delete) | P0 | Defined | `NativePersistence`; UMQ1→ACK migrator pending |
+| ActivitySource comparison | P2 | Charts done; **re-verify via Public API** pending | `results/activity-source/charts/` |
 | 4-thread scalability | P1 | Deferred | Target kept; no optimize now |
+
+## Events FFI (shipped shape)
+
+Goal: `UnimetryEvent` / IL weaving keep the same Public API while recording into Native Core, then drop managed `EventBuffer` after gates.
+
+### ABI (v6)
+
+| Call | Role |
+| --- | --- |
+| `unimetry_event_emit(record, name_utf16, start_unix_nanos, attrs…)` | One FFI at event complete (`Dispose` / `Write`). Body is packed on the log arena with `FLAG_EVENT` |
+
+Tags, severity, and exception fields stay on the managed `EventHandle` until complete (no live native event handle). Point events use the same call with `start == end`.
+
+Export: OTLP JSON logs encoder emits `eventName`, start/observed times, `unimetry.event.duration_ns`, and packed attributes when `FLAG_EVENT` is set. Same logs HTTP path as ordinary log records.
+
+### C# wiring
+
+1. `EventPipeline.ConfigureNative(...)` at Native init (same pattern as metrics/spans).
+2. Weaver continues to emit `UnimetryEvent.Weave*`; complete still goes through `EventPipeline.Publish`.
+3. Native success path does **not** allocate or write `EventBuffer` (no dual send).
+
+### Acceptance before deleting `EventBuffer`
+
+- EditMode event tests pass with Native (library present) and NoOp (library absent).
+- IL2CPP Release public-API event frame cost does not regress past documented baselines.
+- Weaving sync/async smoke still green.
 
 ## Development GC.Alloc (IL2CPP Development)
 
-Raw: `results/phase5-dev-alloc/`. Timings are **diagnostic only**.
+Raw: `results/phase5-dev-alloc/`. Timings are **diagnostic only**. Re-measurement is **on hold**.
 
 | Check | Result |
 | --- | --- |
@@ -41,8 +84,6 @@ Raw: `results/phase5-dev-alloc/`. Timings are **diagnostic only**.
 | Unity/FFI | Tiny queue, no drain: `dropped_queue>0`, managed alloc 0 |
 | High-res | `elapsed_ticks` vs `Stopwatch.Frequency/100` (10 ms). Treat `elapsed_ms=0` as sub-ms resolution, not as proof alone |
 
-Implementation: bounded retry then counted drop; no locks that wait on consumers.
-
 ## Durable queue (ACK-based)
 
 | Scenario | Behaviour | Evidence |
@@ -56,7 +97,7 @@ Implementation: bounded retry then counted drop; no locks that wait on consumers
 | Duplicate | Possible if sink reports failure after collector accept (at-least-once) | By design |
 | Shutdown mid-export | `stop` joins &lt; 2s | `stop_while_exporting_joins_without_deadlock` |
 
-**Goal:** except capacity drop, persisted batches are not removed until sink success (at-least-once toward the send API).
+Failure-matrix expansion beyond the above is **on hold**.
 
 ## Platform matrix
 
@@ -67,40 +108,45 @@ Implementation: bounded retry then counted drop; no locks that wait on consumers
 | iOS device | Cross-compile | BUILD-ONLY (not runtime-verified) |
 | Android aarch64 | Cross-compile + symbol count | BUILD-ONLY (not runtime-verified) |
 | Windows | Cross-compile | BUILD-ONLY (CI; not runtime-verified here) |
+| WebGL | No native core | **NoOp** (policy); not a Managed island |
 
-`results/quality-platform/platform-validation.txt` (ABI 5).
+`results/quality-platform/platform-validation.txt` (last captured at ABI 5; re-run `platform/check.sh` after ABI bumps).
 
-## Persistence compatibility (Managed ↔ Native)
+## Persistence compatibility
 
 | Rule | Behaviour |
 | --- | --- |
 | Paths | Managed: `unimetry/queue.json`, `events.json` (UMQ1). Native: `unimetry/native/export.queue` (ACK FIFO). Never the same file. |
-| Upgrade / switch | Do **not** delete the other backend's unsent data. |
-| Native active | Managed flusher still drains legacy/crash `queue.json` + events; metrics/spans/error-logs use native export only (no dual metrics POST). |
-| Managed fallback | Leave `export.queue` on disk; next successful Native start resumes ACK worker. |
-| Native disk protection | Still plaintext length-prefixed batches — OfflineProtector-equivalent **pending** before defaulting. |
-| ACK crash before ack | Batch remains; covered by `peek_survives_until_ack`. |
+| Upgrade / switch / NoOp | Do **not** delete unsent data. |
+| Native active | Managed flusher may still drain legacy/crash `queue.json` + events until Events FFI + migrator land; metrics/spans/error-logs use native export only. |
+| NoOp after Native fail | Leave all queue files; next successful Native start resumes. |
+| Migrator | One-shot UMQ1 → send/ACK **pending** before Managed deletion. |
+| Native disk protection | Plaintext today — encryption (or explicit plaintext decision) before sole-Native ship. |
 
-## Phase 6 migration gates
+## Phase 6 / unification gates
 
 | Gate | Status |
 | --- | --- |
-| Opt-in `TelemetryBackend` (default Managed) | Done |
-| Init failure → managed fallback + reason | Done |
+| Opt-in Native; default still Managed | Done (temporary) |
+| Native init/export failure → **NoOp** + reason | Done |
 | Domain reload / quit shuts down native | Done |
 | ACK durable queue | Done |
-| Native metrics/spans/error-logs via Public API | Done (opt-in; requires `unimetry_core`) |
-| Native events + IL weaving on native buffer | **Pending** (events stay on managed `EventBuffer`) |
-| Native disk encryption parity | **Pending** |
-| Package ships `unimetry_core` by default | **No** (see `DISTRIBUTION.md`) |
-| Dual-backend EditMode + IL2CPP Release public-API benches | **Pending** |
-| Default backend flipped to Native | **Blocked** until gates above + platform device coverage |
+| Native metrics/spans/error-logs via Public API | Done (opt-in) |
+| Native events + weaving on native buffer | **Pending** (plan above) |
+| UMQ1 migrator + disk encryption decision | **Pending** |
+| Package ships `unimetry_core` | **No** |
+| Device runtime beyond BUILD-ONLY | **Pending** |
+| Public-API IL2CPP Release regression | **Pending** |
+| ActivitySource re-verify via Public API | **Pending** |
+| Delete Managed code / exporters / queues | **Blocked** until gates above |
+| Sole Native default | **Blocked** until Managed deletion gates |
 
 ## Rules
 
 - Release timings decide performance pass/fail. Development timings are diagnostic only.
-- Record-path managed allocation is measured on the calling thread. Exporter/worker cost is separate.
+- Record-path allocation is measured on the calling thread. Exporter/worker cost is separate.
 - BUILD-ONLY is not device runtime verification.
 - Do not optimize single-thread hot path further; preserve the Release baseline in `BENCHMARKS.md`.
-- ActivitySource/Meter comparison stays an independent task.
+- ActivitySource comparison: charts exist; production re-validation uses Public API.
 - 4-thread target remains; no optimization until Unity workload harm is shown.
+- No dual-backend abstraction layers for their own sake.
