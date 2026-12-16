@@ -479,7 +479,7 @@ Single-thread performance optimization is **closed**; preserve the Release basel
 Started:
 
 - ACK-based durable disk queue (`peek` + `ack_front`) except capacity drop
-- Opt-in Native: Public API metrics/spans/error-logs/events on success (`unimetry_event_emit`, ABI 6)
+- Opt-in Native: Public API metrics/spans/error-logs/events on success (`unimetry_event_emit`, ABI 6); `FlushAsync` waits on `unimetry_export_flush` (ABI 7)
 - Native init/export failure → `TelemetryBackend.NoOp` + reason (not Managed fallback)
 - Domain reload / quit shuts down native
 - Persistence paths separated; durable files not deleted on NoOp

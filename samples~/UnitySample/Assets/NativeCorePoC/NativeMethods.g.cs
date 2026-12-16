@@ -269,6 +269,14 @@ namespace Unimetry.NativeCore
         internal static extern int unimetry_export_stop();
 
         /// <summary>
+        ///  Wakes the export worker and waits until one full drain cycle finishes.
+        ///  `timeout_ms` is the maximum wait; `0` waits without a deadline.
+        ///  Returns `ERR_TIMEOUT` (-6) when the deadline expires first.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_export_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_flush(ulong timeout_ms);
+
+        /// <summary>
         ///  Reads export counters.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_export_stats", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -13,6 +13,7 @@ namespace Unimetry.Internal
         internal const int Ok = 0;
         internal const int ErrState = -1;
         internal const int ErrArgument = -2;
+        internal const int ErrTimeout = -6;
 
         private const string DllName = "unimetry_core";
 
@@ -89,6 +90,9 @@ namespace Unimetry.Internal
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_export_stop();
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_export_flush(ulong timeoutMs);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct SpanContextRaw

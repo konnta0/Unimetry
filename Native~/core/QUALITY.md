@@ -6,18 +6,22 @@ Performance targets and Release numbers live in `BENCHMARKS.md`. Distribution ru
 
 Unimetry converges on **Rust Native Core** as the only long-term implementation. Managed / Native dual backends are temporary scaffolding, not a permanent product shape.
 
+**Final public surface (after gates):** callers control **enable / disable only**. Internal backend selection is not a product API. Diagnostics remain so callers can see whether the SDK initialized and **why** telemetry is disabled.
+
+**Migration public surface (today):** `TelemetryBackend` (`Managed` / `Native` / `NoOp`), `UnimetryOptions.Backend`, `UnimetrySettings.Backend`, plus `UnimetryClient.IsInitialized` / `ActiveBackend` / `BackendFallbackReason`.
+
 | Rule | Policy |
 | --- | --- |
-| End state | Single Native Record / Export pipeline behind the existing Public API |
-| Init failure | **`TelemetryBackend.NoOp`** — game continues; telemetry APIs no-op; do not throw |
+| End state | Single Native Record / Export pipeline; public API is enable/disable + disable reason |
+| Init failure | Telemetry **No-op** — game continues; APIs no-op; do not throw; do **not** fall back to Managed |
 | Managed fallback | **Abolished for Native failures.** Explicit `Backend = Managed` remains until Managed code is deleted after gates |
 | Dual-only abstractions | Do **not** add interfaces or layers solely to keep two backends alive |
 | Durable data | Never delete unsent managed or native queue files on switch / failure |
 | WebGL / no-native platforms | **NoOp** (document in `DISTRIBUTION.md`). Do not keep Managed as a WebGL-only backend |
-| Managed deletion | Only after feature parity, platform device verification, package shipping, public-API perf regression, and ActivitySource re-check via Public API |
+| Managed deletion | Only after feature parity, platform device verification, package shipping, public-API perf regression, and ActivitySource re-check via Public API — then delete Managed, `TelemetryBackend`, Backend settings, and dual-only branches; migrate serialized settings safely |
 | Held work | Development GC.Alloc re-verification and durable-queue failure-matrix expansion remain **on hold** |
 
-Enum stability: `Managed = 0`, `Native = 1`, `NoOp = 2` — do not renumber.
+Enum stability during migration: `Managed = 0`, `Native = 1`, `NoOp = 2` — **do not renumber**. Serialized `0` keeps meaning Managed until Managed is removed.
 
 ## Status
 
@@ -118,7 +122,7 @@ Failure-matrix expansion beyond the above is **on hold**.
 | --- | --- |
 | Paths | Managed: `unimetry/queue.json`, `events.json` (UMQ1). Native: `unimetry/native/export.queue` (ACK FIFO). Never the same file. |
 | Upgrade / switch / NoOp | Do **not** delete unsent data. |
-| Native active | Managed flusher may still drain legacy/crash `queue.json` + events until Events FFI + migrator land; metrics/spans/error-logs use native export only. |
+| Native active | Managed flusher may still drain legacy/crash `queue.json`; events/metrics/spans/logs use native export. UMQ1 migrator still pending before Managed deletion. |
 | NoOp after Native fail | Leave all queue files; next successful Native start resumes. |
 | Migrator | One-shot UMQ1 → send/ACK **pending** before Managed deletion. |
 | Native disk protection | Plaintext today — encryption (or explicit plaintext decision) before sole-Native ship. |
@@ -132,14 +136,15 @@ Failure-matrix expansion beyond the above is **on hold**.
 | Domain reload / quit shuts down native | Done |
 | ACK durable queue | Done |
 | Native metrics/spans/error-logs via Public API | Done (opt-in) |
-| Native events + weaving on native buffer | **Pending** (plan above) |
+| Native events + weaving (complete-at-Dispose FFI) | **Done** (ABI 6 `unimetry_event_emit`) |
+| Native `FlushAsync` waits on export worker | **Done** (ABI 7 `unimetry_export_flush`) |
 | UMQ1 migrator + disk encryption decision | **Pending** |
 | Package ships `unimetry_core` | **No** |
 | Device runtime beyond BUILD-ONLY | **Pending** |
 | Public-API IL2CPP Release regression | **Pending** |
 | ActivitySource re-verify via Public API | **Pending** |
-| Delete Managed code / exporters / queues | **Blocked** until gates above |
-| Sole Native default | **Blocked** until Managed deletion gates |
+| Delete Managed + Backend public API; enable/disable only | **Blocked** until gates above |
+| Sole Native default (no Backend enum) | **Blocked** until Managed deletion gates |
 
 ## Rules
 

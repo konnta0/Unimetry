@@ -35,6 +35,8 @@ pub const ERR_STATE: i32 = -1;
 pub const ERR_ARGUMENT: i32 = -2;
 pub const ERR_FULL: i32 = -3;
 pub const ERR_PANIC: i32 = -4;
+/// A timed wait (for example export flush) expired before completion.
+pub const ERR_TIMEOUT: i32 = -6;
 
 /// The process-wide engine is shared, so tests that use it take this lock.
 #[cfg(test)]

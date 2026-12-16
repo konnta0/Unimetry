@@ -150,9 +150,36 @@ namespace Unimetry.Internal
             }
         }
 
-        public AsyncTask FlushAsync(CancellationToken cancellationToken)
+        public async AsyncTask FlushAsync(CancellationToken cancellationToken)
         {
-            return flusher.FlushAsync(cancellationToken);
+            await flusher.FlushAsync(cancellationToken);
+            if (pipelineBackend != TelemetryBackend.Native)
+            {
+                return;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            // Bound the wait so a stuck export thread cannot hang shutdown forever.
+            const ulong timeoutMs = 30_000UL;
+#if UNIMETRY_UNITASK
+            await Cysharp.Threading.Tasks.UniTask.SwitchToThreadPool();
+            cancellationToken.ThrowIfCancellationRequested();
+            FlushNativeExport(timeoutMs);
+            await Cysharp.Threading.Tasks.UniTask.SwitchToMainThread(cancellationToken);
+#else
+            await System.Threading.Tasks.Task.Run(
+                () => FlushNativeExport(timeoutMs),
+                cancellationToken);
+#endif
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        private static void FlushNativeExport(ulong timeoutMs)
+        {
+            if (!NativeExportTransport.TryFlush(timeoutMs, out var reason) && !string.IsNullOrEmpty(reason))
+            {
+                Debug.LogWarning("[Unimetry] Native export flush: " + reason);
+            }
         }
 
         public void SetResourceAttribute(string key, string value)

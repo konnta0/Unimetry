@@ -62,3 +62,14 @@ pub fn process_export_stats() -> ExportStats {
         .and_then(|g| g.as_ref().map(|h| h.stats()))
         .unwrap_or_default()
 }
+
+/// Waits for one export drain cycle on the process exporter. See [`ExportHandle::flush`].
+/// Does not hold the process exporter mutex while waiting.
+pub fn process_export_flush(timeout_ms: u64) -> Result<(), i32> {
+    let shared = {
+        let slot = PROCESS_EXPORTER.lock().map_err(|_| ERR_STATE)?;
+        let handle = slot.as_ref().ok_or(ERR_STATE)?;
+        handle.shared_handle()
+    };
+    worker::flush_on_shared(&shared, timeout_ms)
+}

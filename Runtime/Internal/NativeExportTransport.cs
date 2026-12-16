@@ -165,6 +165,49 @@ namespace Unimetry.Internal
             }
         }
 
+        /// <summary>
+        /// Wakes the native export worker and waits for one full drain cycle.
+        /// No-ops when the exporter was not started by this process.
+        /// </summary>
+        /// <param name="timeoutMs">Maximum wait in milliseconds; 0 waits without a deadline.</param>
+        /// <param name="reason">Empty on success; otherwise a short diagnostic.</param>
+        /// <returns>True when flush completed successfully.</returns>
+        internal static bool TryFlush(ulong timeoutMs, out string reason)
+        {
+            lock (Gate)
+            {
+                if (!started)
+                {
+                    reason = "native export not started";
+                    return false;
+                }
+            }
+
+            try
+            {
+                var code = NativeCoreFfi.unimetry_export_flush(timeoutMs);
+                if (code == NativeCoreFfi.Ok)
+                {
+                    reason = string.Empty;
+                    return true;
+                }
+
+                if (code == NativeCoreFfi.ErrTimeout)
+                {
+                    reason = "unimetry_export_flush timed out";
+                    return false;
+                }
+
+                reason = "unimetry_export_flush returned " + code;
+                return false;
+            }
+            catch (Exception exception)
+            {
+                reason = exception.GetType().Name + ": " + exception.Message;
+                return false;
+            }
+        }
+
         private static KeyValuePair<string, string>[] CopyHeaders(
             IReadOnlyDictionary<string, string> source)
         {

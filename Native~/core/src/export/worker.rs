@@ -1,7 +1,7 @@
 //! Export worker thread and sink.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use crate::export::otlp_json::{
 use crate::logs::LogRecord;
 use crate::metrics::Kind;
 use crate::spans::FinishedSpan;
-use crate::{ERR_ARGUMENT, ERR_STATE};
+use crate::{ERR_ARGUMENT, ERR_STATE, ERR_TIMEOUT};
 
 const MAX_BATCH: usize = 128;
 const DEFAULT_POLL_MS: u64 = 50;
@@ -169,11 +169,16 @@ pub struct ExportStats {
     pub wakeups: u64,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     stop: AtomicBool,
     wake_state: Mutex<bool>,
     wake_cv: Condvar,
     stats: Mutex<ExportStats>,
+    /// Bumped by [`ExportHandle::flush`]; the worker copies it into `flush_acked` after a cycle.
+    flush_request: AtomicU64,
+    flush_acked: AtomicU64,
+    flush_mu: Mutex<()>,
+    flush_cv: Condvar,
 }
 
 /// Runs until `stop`.
@@ -223,6 +228,10 @@ impl ExportHandle {
             wake_state: Mutex::new(false),
             wake_cv: Condvar::new(),
             stats: Mutex::new(ExportStats::default()),
+            flush_request: AtomicU64::new(0),
+            flush_acked: AtomicU64::new(0),
+            flush_mu: Mutex::new(()),
+            flush_cv: Condvar::new(),
         });
         let wake = Arc::clone(&shared);
         install_wake(Arc::clone(&shared));
@@ -236,38 +245,47 @@ impl ExportHandle {
                 let mut batch = [FinishedSpan::default(); MAX_BATCH];
                 let mut last_metrics = Instant::now();
                 while !wake.stop.load(Ordering::Acquire) {
+                    let flush_waiting =
+                        wake.flush_request.load(Ordering::Acquire) > wake.flush_acked.load(Ordering::Acquire);
                     {
                         let guard = wake.wake_state.lock().unwrap();
-                        let _ = wake
-                            .wake_cv
-                            .wait_timeout(guard, Duration::from_millis(config.poll_ms))
-                            .unwrap();
+                        let wait = if flush_waiting {
+                            Duration::from_millis(0)
+                        } else {
+                            Duration::from_millis(config.poll_ms)
+                        };
+                        let _ = wake.wake_cv.wait_timeout(guard, wait).unwrap();
                         *wake.wake_state.lock().unwrap() = false;
                     }
                     if let Ok(mut stats) = wake.stats.lock() {
                         stats.wakeups += 1;
                     }
-                    drain_traces(engine, &config, &mut sink, &mut disk, &mut batch, &wake);
-                    if config.export_logs {
-                        drain_logs(engine, &config, &mut sink, &mut disk, &wake);
-                    }
-                    if config.export_metrics
-                        && last_metrics.elapsed()
-                            >= Duration::from_millis(config.metrics_interval_ms.max(50))
-                    {
-                        drain_metrics(engine, &config, &mut sink, &mut disk, &wake);
-                        last_metrics = Instant::now();
-                    }
-                    flush_disk(&config, &mut sink, &mut disk, &wake);
+                    // Re-read after wait so a flush that arrived during the wait forces metrics.
+                    let force_metrics = wake.flush_request.load(Ordering::Acquire)
+                        > wake.flush_acked.load(Ordering::Acquire);
+                    run_export_cycle(
+                        engine,
+                        &config,
+                        &mut sink,
+                        &mut disk,
+                        &mut batch,
+                        &wake,
+                        force_metrics,
+                        &mut last_metrics,
+                    );
+                    ack_flush_if_needed(&wake);
                 }
-                drain_traces(engine, &config, &mut sink, &mut disk, &mut batch, &wake);
-                if config.export_logs {
-                    drain_logs(engine, &config, &mut sink, &mut disk, &wake);
-                }
-                if config.export_metrics {
-                    drain_metrics(engine, &config, &mut sink, &mut disk, &wake);
-                }
-                flush_disk(&config, &mut sink, &mut disk, &wake);
+                run_export_cycle(
+                    engine,
+                    &config,
+                    &mut sink,
+                    &mut disk,
+                    &mut batch,
+                    &wake,
+                    true,
+                    &mut last_metrics,
+                );
+                ack_flush_if_needed(&wake);
                 clear_wake();
             })
             .map_err(|_| ERR_STATE)?;
@@ -288,11 +306,111 @@ impl ExportHandle {
         self.shared.stats.lock().map(|s| *s).unwrap_or_default()
     }
 
+    /// Wakes the worker, forces one full drain (including metrics), and waits until that cycle
+    /// completes or `timeout_ms` elapses. `timeout_ms == 0` means wait without a deadline.
+    pub fn flush(&self, timeout_ms: u64) -> Result<(), i32> {
+        flush_on_shared(&self.shared, timeout_ms)
+    }
+
+    /// Shared state for process-wide flush without holding the exporter slot mutex.
+    pub(crate) fn shared_handle(&self) -> Arc<Shared> {
+        Arc::clone(&self.shared)
+    }
+
     pub fn stop(mut self) {
         self.shared.stop.store(true, Ordering::Release);
         self.notify();
         if let Some(join) = self.join.take() {
             let _ = join.join();
+        }
+        // Unblock any flush waiters that raced with stop.
+        if let Ok(mut acked) = self.shared.flush_mu.lock() {
+            let request = self.shared.flush_request.load(Ordering::Acquire);
+            self.shared.flush_acked.store(request, Ordering::Release);
+            self.shared.flush_cv.notify_all();
+            let _ = &mut acked;
+        }
+    }
+}
+
+pub(crate) fn flush_on_shared(shared: &Arc<Shared>, timeout_ms: u64) -> Result<(), i32> {
+    if shared.stop.load(Ordering::Acquire) {
+        return Err(ERR_STATE);
+    }
+    let request = shared.flush_request.fetch_add(1, Ordering::AcqRel) + 1;
+    if let Ok(mut flagged) = shared.wake_state.lock() {
+        *flagged = true;
+        shared.wake_cv.notify_one();
+    }
+    let deadline = if timeout_ms == 0 {
+        None
+    } else {
+        Some(Instant::now() + Duration::from_millis(timeout_ms))
+    };
+    let mut guard = shared.flush_mu.lock().map_err(|_| ERR_STATE)?;
+    loop {
+        if shared.flush_acked.load(Ordering::Acquire) >= request {
+            return Ok(());
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            return Err(ERR_STATE);
+        }
+        guard = match deadline {
+            None => shared.flush_cv.wait(guard).map_err(|_| ERR_STATE)?,
+            Some(until) => {
+                let now = Instant::now();
+                if now >= until {
+                    return Err(ERR_TIMEOUT);
+                }
+                let (next, wait_result) = shared
+                    .flush_cv
+                    .wait_timeout(guard, until - now)
+                    .map_err(|_| ERR_STATE)?;
+                if wait_result.timed_out()
+                    && shared.flush_acked.load(Ordering::Acquire) < request
+                {
+                    if shared.stop.load(Ordering::Acquire) {
+                        return Err(ERR_STATE);
+                    }
+                    return Err(ERR_TIMEOUT);
+                }
+                next
+            }
+        };
+    }
+}
+
+fn run_export_cycle(
+    engine: &Engine,
+    config: &ExportConfig,
+    sink: &mut Box<dyn ExportSink>,
+    disk: &mut Option<DiskQueue>,
+    batch: &mut [FinishedSpan; MAX_BATCH],
+    wake: &Shared,
+    force_metrics: bool,
+    last_metrics: &mut Instant,
+) {
+    drain_traces(engine, config, sink, disk, batch, wake);
+    if config.export_logs {
+        drain_logs(engine, config, sink, disk, wake);
+    }
+    if config.export_metrics
+        && (force_metrics
+            || last_metrics.elapsed() >= Duration::from_millis(config.metrics_interval_ms.max(50)))
+    {
+        drain_metrics(engine, config, sink, disk, wake);
+        *last_metrics = Instant::now();
+    }
+    flush_disk(config, sink, disk, wake);
+}
+
+fn ack_flush_if_needed(wake: &Shared) {
+    let request = wake.flush_request.load(Ordering::Acquire);
+    let acked = wake.flush_acked.load(Ordering::Acquire);
+    if request > acked {
+        wake.flush_acked.store(request, Ordering::Release);
+        if let Ok(_guard) = wake.flush_mu.lock() {
+            wake.flush_cv.notify_all();
         }
     }
 }
@@ -306,6 +424,11 @@ impl Drop for ExportHandle {
         }
         if let Some(join) = self.join.take() {
             let _ = join.join();
+        }
+        if let Ok(_guard) = self.shared.flush_mu.lock() {
+            let request = self.shared.flush_request.load(Ordering::Acquire);
+            self.shared.flush_acked.store(request, Ordering::Release);
+            self.shared.flush_cv.notify_all();
         }
     }
 }
@@ -721,6 +844,43 @@ mod tests {
         handle.stop();
         assert!(stats.exported_batches > 0, "expected resend after recovery");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_drains_queued_spans_promptly() {
+        let engine = Box::leak(Box::new(
+            Engine::new(Config {
+                shards: 2,
+                span_slots_per_shard: 64,
+                span_queue_per_shard: 64,
+                ..Config::default()
+            })
+            .unwrap(),
+        ));
+        engine.start();
+        let name = engine.span_register_name("export.flush").unwrap();
+        let (handle, sink) = ExportHandle::start_counting(
+            engine,
+            ExportConfig {
+                // Long poll would hide a broken flush wake.
+                poll_ms: 60_000,
+                max_retries: 0,
+                export_metrics: false,
+                export_logs: false,
+                ..ExportConfig::default()
+            },
+            CountingSink::new(),
+        )
+        .unwrap();
+        for _ in 0..16 {
+            let started = engine.span_start(name, None).unwrap();
+            engine.span_end(started.handle).unwrap();
+        }
+        handle.flush(2_000).unwrap();
+        let got = sink.lock().unwrap();
+        assert!(got.ok >= 1, "flush should export before long poll, ok={}", got.ok);
+        assert_eq!(got.fail, 0);
+        handle.stop();
     }
 
     #[test]

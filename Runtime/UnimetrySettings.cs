@@ -11,8 +11,10 @@ namespace Unimetry
     public sealed class UnimetrySettings : ScriptableObject
     {
         /// <summary>
-        /// Telemetry backend. Leave as <see cref="TelemetryBackend.Managed"/> for shipping builds.
-        /// Native is opt-in and falls back to managed when the native library is missing.
+        /// Temporary migration selector. Leave as <see cref="TelemetryBackend.Managed"/> (serialized 0)
+        /// for shipping builds until Native Core gates pass. <see cref="TelemetryBackend.Native"/> is
+        /// opt-in; init or export failure becomes <see cref="TelemetryBackend.NoOp"/> (not Managed).
+        /// This field is not part of the long-term public surface (enable/disable only).
         /// </summary>
         public TelemetryBackend Backend = TelemetryBackend.Managed;
 

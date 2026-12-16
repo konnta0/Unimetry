@@ -13,7 +13,7 @@ use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 6;
+pub const ABI_VERSION: u32 = 7;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -1164,6 +1164,14 @@ pub unsafe extern "C" fn unimetry_export_stop() -> i32 {
         crate::export::stop_process_exporter();
         Ok(())
     }))
+}
+
+/// Wakes the export worker and waits until one full drain cycle finishes.
+/// `timeout_ms` is the maximum wait; `0` waits without a deadline.
+/// Returns `ERR_TIMEOUT` (-6) when the deadline expires first.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_export_flush(timeout_ms: u64) -> i32 {
+    code(guard(|| crate::export::process_export_flush(timeout_ms)))
 }
 
 /// Reads export counters.
