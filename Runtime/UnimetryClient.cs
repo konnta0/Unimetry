@@ -138,7 +138,7 @@ namespace Unimetry
             }
 
             created.IngestPreviousCrashes();
-            Umq1Migrator.TryMigrate(options, CancellationToken.None);
+            // UMQ1 drain runs on Flush (awaited UnityWebRequest). Never GetResult on init.
         }
 
         /// <summary>

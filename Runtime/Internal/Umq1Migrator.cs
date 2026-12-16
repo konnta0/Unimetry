@@ -1,6 +1,11 @@
 using System;
 using System.IO;
 using System.Threading;
+#if UNIMETRY_UNITASK
+using Cysharp.Threading.Tasks;
+#else
+using System.Threading.Tasks;
+#endif
 using UnityEngine;
 
 namespace Unimetry.Internal
@@ -8,17 +13,29 @@ namespace Unimetry.Internal
     /// <summary>
     /// One-shot drain of legacy UMQ1 durable files into OTLP after Native Core starts.
     /// Never deletes unsent data; writes a marker only when both queues are empty.
+    /// Must be awaited on a path that pumps UnityWebRequest (Flush), never via GetResult on init.
     /// </summary>
     internal static class Umq1Migrator
     {
         private const string MarkerFileName = "umq1.migrated";
+        private static int migrateGate;
 
         /// <summary>
         /// Attempts to export remaining managed queue and event files. Safe to call repeatedly.
         /// </summary>
-        internal static void TryMigrate(UnimetryOptions options, CancellationToken cancellationToken)
+#if UNIMETRY_UNITASK
+        internal static async UniTask TryMigrateAsync(UnimetryOptions options, CancellationToken cancellationToken)
+#else
+        internal static async Task TryMigrateAsync(UnimetryOptions options, CancellationToken cancellationToken)
+#endif
         {
             if (options == null || IsMigrated())
+            {
+                return;
+            }
+
+            // One in-flight attempt; overlapping Flush calls skip.
+            if (Interlocked.CompareExchange(ref migrateGate, 1, 0) != 0)
             {
                 return;
             }
@@ -26,8 +43,18 @@ namespace Unimetry.Internal
             try
             {
                 var exporter = new OtlpExporter(options);
-                var queueDrained = TryDrainQueue(exporter, options.MaxBatchSize, cancellationToken);
-                var eventsDrained = TryDrainEvents(exporter, options, cancellationToken);
+                var queueDrained = await TryDrainQueueAsync(exporter, options.MaxBatchSize, cancellationToken)
+#if UNIMETRY_UNITASK
+                    ;
+#else
+                    .ConfigureAwait(false);
+#endif
+                var eventsDrained = await TryDrainEventsAsync(exporter, options, cancellationToken)
+#if UNIMETRY_UNITASK
+                    ;
+#else
+                    .ConfigureAwait(false);
+#endif
                 if (queueDrained && eventsDrained)
                 {
                     WriteMarker();
@@ -37,6 +64,10 @@ namespace Unimetry.Internal
             {
                 Debug.LogWarning("[Unimetry] UMQ1 migration deferred: " + exception.Message);
             }
+            finally
+            {
+                Interlocked.Exchange(ref migrateGate, 0);
+            }
         }
 
         internal static bool IsMigrated()
@@ -44,7 +75,11 @@ namespace Unimetry.Internal
             return File.Exists(MarkerPath());
         }
 
-        private static bool TryDrainQueue(
+#if UNIMETRY_UNITASK
+        private static async UniTask<bool> TryDrainQueueAsync(
+#else
+        private static async Task<bool> TryDrainQueueAsync(
+#endif
             OtlpExporter exporter,
             int maxBatchSize,
             CancellationToken cancellationToken)
@@ -64,11 +99,11 @@ namespace Unimetry.Internal
                     break;
                 }
 
-                var sent = exporter.ExportAsync(batch, cancellationToken)
+                var sent = await exporter.ExportAsync(batch, cancellationToken)
 #if UNIMETRY_UNITASK
-                    .GetAwaiter().GetResult();
+                    ;
 #else
-                    .GetAwaiter().GetResult();
+                    .ConfigureAwait(false);
 #endif
                 if (!sent)
                 {
@@ -77,11 +112,14 @@ namespace Unimetry.Internal
                 }
             }
 
-            // Empty envelope may remain on disk; Count==0 means nothing left to send.
             return queue.Count == 0;
         }
 
-        private static bool TryDrainEvents(
+#if UNIMETRY_UNITASK
+        private static async UniTask<bool> TryDrainEventsAsync(
+#else
+        private static async Task<bool> TryDrainEventsAsync(
+#endif
             OtlpExporter exporter,
             UnimetryOptions options,
             CancellationToken cancellationToken)
@@ -91,7 +129,6 @@ namespace Unimetry.Internal
                 return true;
             }
 
-            // Load via EventBuffer so OfflineProtector decoding stays in one place.
             var resource = new ResourceState(options);
             var buffer = new EventBuffer(options.MaxEventBuffer, resource, options.Sanitizer);
             var batch = new EventRecord[Math.Max(1, options.MaxBatchSize)];
@@ -104,11 +141,11 @@ namespace Unimetry.Internal
                     break;
                 }
 
-                var sent = exporter.ExportAsync(Array.Empty<PendingExport>(), batch, count, cancellationToken)
+                var sent = await exporter.ExportAsync(Array.Empty<PendingExport>(), batch, count, cancellationToken)
 #if UNIMETRY_UNITASK
-                    .GetAwaiter().GetResult();
+                    ;
 #else
-                    .GetAwaiter().GetResult();
+                    .ConfigureAwait(false);
 #endif
                 if (!sent)
                 {

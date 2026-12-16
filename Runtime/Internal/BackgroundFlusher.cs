@@ -116,6 +116,7 @@ namespace Unimetry.Internal
             try
             {
                 beforeFlush?.Invoke();
+                await Umq1Migrator.TryMigrateAsync(options, cancellationToken);
                 await ExportMetricsAsync(cancellationToken);
                 while (true)
                 {

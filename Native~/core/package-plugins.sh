@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Copy host (or named) unimetry_core build outputs into the UPM package Plugins/ tree.
+# Copy unimetry_core build outputs into the UPM package Plugins/ tree.
 # Does not hand-write Unity .meta bodies: clones crash-helper PluginImporter metas with a new GUID.
 #
 # Usage:
 #   Native~/core/package-plugins.sh              # host library into Plugins/
-#   Native~/core/package-plugins.sh --build      # cargo build --release first
-#   Native~/core/package-plugins.sh --sample     # also copy into samples~/UnitySample/Assets/Plugins
+#   Native~/core/package-plugins.sh --build      # cargo build --release (host) first
+#   Native~/core/package-plugins.sh --cross      # also install iOS/Android/(Windows if present)
+#   Native~/core/package-plugins.sh --sample     # also copy host lib into samples~/UnitySample/Assets/Plugins
 set -euo pipefail
 
 root="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
@@ -13,11 +14,13 @@ repo="$(CDPATH= cd -- "$root/../.." && pwd)"
 plugins="$repo/Plugins"
 do_build=0
 do_sample=0
+do_cross=0
 
 for arg in "$@"; do
   case "$arg" in
     --build) do_build=1 ;;
     --sample) do_sample=1 ;;
+    --cross) do_cross=1 ;;
     -h|--help)
       sed -n '2,12p' "$0"
       exit 0
@@ -91,7 +94,6 @@ case "$host" in
     ;;
   Linux)
     mkdir -p "$plugins/Linux"
-    # Linux uses a Standalone Linux meta shaped like macOS Editor+Standalone when present.
     if [[ -f "$plugins/macOS/libunimetry_crash.dylib.meta" ]]; then
       if install_file \
         "$root/target/release/libunimetry_core.so" \
@@ -117,6 +119,46 @@ case "$host" in
     exit 1
     ;;
 esac
+
+if [[ "$do_cross" -eq 1 ]]; then
+  # iOS device static library (C# uses __Internal).
+  if install_file \
+    "$root/target/aarch64-apple-ios/release/libunimetry_core.a" \
+    "$plugins/iOS" \
+    "libunimetry_core.a" \
+    "$plugins/iOS/libunimetry_crash.a.meta"; then
+    installed=1
+  fi
+
+  # Android arm64-v8a shared library.
+  if install_file \
+    "$root/target/aarch64-linux-android/release/libunimetry_core.so" \
+    "$plugins/Android/libs/arm64-v8a" \
+    "libunimetry_core.so" \
+    "$plugins/Android/libs/arm64-v8a/libunimetry_crash.so.meta"; then
+    installed=1
+  fi
+
+  # Windows DLL when a host or cross build produced one (CI / mingw).
+  mkdir -p "$plugins/Windows"
+  win_meta="$plugins/macOS/libunimetry_crash.dylib.meta"
+  if [[ -f "$plugins/Windows/unimetry_crash.dll.meta" ]]; then
+    win_meta="$plugins/Windows/unimetry_crash.dll.meta"
+  fi
+  if install_file \
+    "$root/target/release/unimetry_core.dll" \
+    "$plugins/Windows" \
+    "unimetry_core.dll" \
+    "$win_meta"; then
+    installed=1
+  elif install_file \
+    "$root/target/x86_64-pc-windows-gnu/release/unimetry_core.dll" \
+    "$plugins/Windows" \
+    "unimetry_core.dll" \
+    "$win_meta"; then
+    installed=1
+  fi
+fi
 
 if [[ "$installed" -ne 1 ]]; then
   echo "No unimetry_core library was installed. Run with --build after a successful cargo build --release." >&2

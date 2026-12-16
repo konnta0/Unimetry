@@ -46,9 +46,16 @@ Serialized settings migration (once): Backend `0`/`1` → `Enabled = true`; Back
 | Editor / players without the plugin | Enabled → NoOp + reason |
 | BUILD-ONLY targets | Cross-compile ≠ device verification (`QUALITY.md`) |
 
-## Package size
+## Package size (host measurement 2026-12-16, ABI 7)
 
-Record per-platform binary size and total package delta here when adding new ABIs. Host sizes come from `package-plugins.sh` / CI artifacts.
+| Binary | Size |
+| --- | --- |
+| `Plugins/macOS/libunimetry_core.dylib` | 488 792 bytes |
+| `Plugins/iOS/libunimetry_core.a` | 16 879 720 bytes |
+| `Plugins/Android/libs/arm64-v8a/libunimetry_core.so` | 686 640 bytes |
+| `Plugins/Windows/unimetry_core.dll` | Produced on Windows CI / mingw host (`package-plugins.sh --cross` skips when absent) |
+
+Install with `Native~/core/package-plugins.sh --build` (host) or `--cross` after `platform/check.sh` (adds iOS/Android when those targets exist).
 
 ## FFI memory safety rules
 
