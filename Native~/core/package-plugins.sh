@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Copy unimetry_core build outputs into the UPM package Plugins/ tree.
-# Does not hand-write Unity .meta bodies: clones crash-helper PluginImporter metas with a new GUID.
+# Preserves existing Unity GUIDs; Windows uses its own x64 importer metadata.
 #
 # Usage:
 #   Native~/core/package-plugins.sh              # host library into Plugins/
 #   Native~/core/package-plugins.sh --build      # cargo build --release (host) first
 #   Native~/core/package-plugins.sh --cross      # also install iOS/Android/(Windows if present)
+#   Native~/core/package-plugins.sh --windows    # install only a Windows host/MSVC/GNU output
 #   Native~/core/package-plugins.sh --sample     # also copy host lib into samples~/UnitySample/Assets/Plugins
 set -euo pipefail
 
@@ -15,12 +16,14 @@ plugins="$repo/Plugins"
 do_build=0
 do_sample=0
 do_cross=0
+windows_only=0
 
 for arg in "$@"; do
   case "$arg" in
     --build) do_build=1 ;;
     --sample) do_sample=1 ;;
     --cross) do_cross=1 ;;
+    --windows) windows_only=1 ;;
     -h|--help)
       sed -n '2,12p' "$0"
       exit 0
@@ -74,13 +77,38 @@ install_file() {
   if [[ "$(uname -s)" == "Darwin" ]] && [[ "$dest_name" == *.dylib ]]; then
     strip -x "$dest_dir/$dest_name" 2>/dev/null || true
   fi
-  write_meta_from_template "$meta_template" "$dest_dir/$dest_name.meta"
+  if [[ ! -f "$dest_dir/$dest_name.meta" ]]; then
+    write_meta_from_template "$meta_template" "$dest_dir/$dest_name.meta"
+  fi
   echo "Installed $dest_dir/$dest_name ($(wc -c <"$dest_dir/$dest_name") bytes)"
   return 0
 }
 
 host="$(uname -s)"
 installed=0
+
+install_windows() {
+  local src
+  for src in \
+    "$root/target/release/unimetry_core.dll" \
+    "$root/target/x86_64-pc-windows-msvc/release/unimetry_core.dll" \
+    "$root/target/x86_64-pc-windows-gnullvm/release/unimetry_core.dll" \
+    "$root/target/x86_64-pc-windows-gnu/release/unimetry_core.dll"; do
+    if [[ -f "$src" ]]; then
+      python3 "$root/platform/validate-windows.py" "$src" --meta "$plugins/Windows/unimetry_core.dll.meta" || return 1
+      install_file "$src" "$plugins/Windows" "unimetry_core.dll" "$plugins/Windows/unimetry_core.dll.meta" || return 1
+      python3 "$root/platform/validate-windows.py" "$plugins/Windows/unimetry_core.dll" --meta "$plugins/Windows/unimetry_core.dll.meta"
+      return
+    fi
+  done
+  echo "No Windows DLL build output found" >&2
+  return 1
+}
+
+if [[ "$windows_only" -eq 1 ]]; then
+  install_windows
+  exit
+fi
 
 case "$host" in
   Darwin)
@@ -105,12 +133,7 @@ case "$host" in
     fi
     ;;
   MINGW*|MSYS*|CYGWIN*|Windows_NT)
-    mkdir -p "$plugins/Windows"
-    if install_file \
-      "$root/target/release/unimetry_core.dll" \
-      "$plugins/Windows" \
-      "unimetry_core.dll" \
-      "$plugins/macOS/libunimetry_crash.dylib.meta"; then
+    if install_windows; then
       installed=1
     fi
     ;;
@@ -140,22 +163,7 @@ if [[ "$do_cross" -eq 1 ]]; then
   fi
 
   # Windows DLL when a host or cross build produced one (CI / mingw).
-  mkdir -p "$plugins/Windows"
-  win_meta="$plugins/macOS/libunimetry_crash.dylib.meta"
-  if [[ -f "$plugins/Windows/unimetry_crash.dll.meta" ]]; then
-    win_meta="$plugins/Windows/unimetry_crash.dll.meta"
-  fi
-  if install_file \
-    "$root/target/release/unimetry_core.dll" \
-    "$plugins/Windows" \
-    "unimetry_core.dll" \
-    "$win_meta"; then
-    installed=1
-  elif install_file \
-    "$root/target/x86_64-pc-windows-gnu/release/unimetry_core.dll" \
-    "$plugins/Windows" \
-    "unimetry_core.dll" \
-    "$win_meta"; then
+  if install_windows; then
     installed=1
   fi
 fi

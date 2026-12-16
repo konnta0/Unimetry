@@ -15,6 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native-mobile:
+    uses: ./.github/workflows/native-core-mobile.yml
+
   validate-package:
     name: Validate UPM package
     runs-on: ubuntu-latest
@@ -24,6 +27,9 @@ jobs:
 
       - name: Validate package metadata and Unity assets
         run: .github/scripts/validate-package.sh
+
+      - name: Test native artifact staging and Windows validation
+        run: python3 .github/scripts/test-native-packaging.py
 
   build-aspire:
     name: Build Aspire sample
@@ -75,4 +81,4 @@ jobs:
             Native~/core/target/release/libunimetry_core.dylib
             Native~/core/target/release/unimetry_core.dll
             Native~/core/target/release/libunimetry_core.a
-          if-no-files-found: ignore
+          if-no-files-found: error

@@ -1,7 +1,7 @@
 name: Native core platform check
 
-# Windows ABI smoke on every PR/push. iOS simulator / Android / iOS device builds
-# remain local via Native~/core/platform/check.sh.
+# Windows ABI smoke on every PR/push. CI and Release also call the reusable
+# native-core-mobile.yml for iOS device and Android arm64 build validation.
 on:
   push:
     branches: [main]
@@ -29,6 +29,9 @@ jobs:
         working-directory: Native~/core
         run: cargo build --release
 
+      - name: Validate packaged Windows x64 DLL and ABI exports
+        run: python Native~/core/platform/validate-windows.py Plugins/Windows/unimetry_core.dll --meta Plugins/Windows/unimetry_core.dll.meta
+
       - uses: ilammy/msvc-dev-cmd@v1
 
       - name: Load it and call the ABI
@@ -43,3 +46,4 @@ jobs:
           echo "EXPECT_ABI=$expect_abi"
           cl //nologo //O2 "//DEXPECT_ABI=$expect_abi" platform/smoke.c //Fe:smoke.exe
           ./smoke.exe target/release/unimetry_core.dll
+          ./smoke.exe ../../Plugins/Windows/unimetry_core.dll

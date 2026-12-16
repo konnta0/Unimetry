@@ -1,0 +1,52 @@
+name: Native core mobile builds
+
+on:
+  workflow_call:
+    inputs:
+      artifact-prefix:
+        type: string
+        default: unimetry-core
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    name: Native core (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios-arm64
+            os: macos-latest
+            target: aarch64-apple-ios
+            check: ios-device
+            library: libunimetry_core.a
+          - platform: android-arm64-v8a
+            os: ubuntu-latest
+            target: aarch64-linux-android
+            check: android
+            library: libunimetry_core.so
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable and target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # check.sh builds release libraries, then links an iOS device executable or
+      # checks Android ELF architecture, every ABI export and 16 KiB LOAD alignment.
+      # These are build checks; neither device binary is executed on the runner.
+      - name: Build and validate platform
+        env:
+          UNIMETRY_REQUIRE_TOOLS: "1"
+        run: Native~/core/platform/check.sh "${{ matrix.check }}"
+
+      - name: Upload target library
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-prefix }}-${{ matrix.platform }}
+          path: Native~/core/target/${{ matrix.target }}/release/${{ matrix.library }}
+          if-no-files-found: error

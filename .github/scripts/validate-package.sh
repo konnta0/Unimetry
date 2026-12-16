@@ -41,13 +41,13 @@ while IFS= read -r asset; do
     echo "Missing Unity meta file: $asset.meta" >&2
     missing_meta=1
   fi
-done < <(git ls-files Runtime Editor Plugins)
+done < <(git ls-files --cached --others --exclude-standard Runtime Editor Plugins | sort -u)
 
 if [[ "$missing_meta" -ne 0 ]]; then
   exit 1
 fi
 
-duplicate_guids="$(git ls-files -z '*.meta' | xargs -0 awk '/^guid: / { print $2 }' | sort | uniq -d)"
+duplicate_guids="$(git ls-files --cached --others --exclude-standard -z '*.meta' | xargs -0 awk '/^guid: / { print $2 }' | sort | uniq -d)"
 if [[ -n "$duplicate_guids" ]]; then
   echo "Duplicate Unity meta GUIDs:" >&2
   echo "$duplicate_guids" >&2
@@ -60,12 +60,15 @@ if [[ ! -x Native~/core/package-plugins.sh ]]; then
 fi
 
 # Sole-Native shipping requires at least one host unimetry_core plugin in the package tree.
-core_plugins="$(git ls-files 'Plugins/**/libunimetry_core.*' 'Plugins/**/unimetry_core.dll' || true)"
+core_plugins="$(git ls-files --cached --others --exclude-standard 'Plugins/**/libunimetry_core.*' 'Plugins/**/unimetry_core.dll' | awk '!/\.meta$/')"
 if [[ -z "$core_plugins" ]]; then
-  echo "No unimetry_core plugin is tracked under Plugins/. Run Native~/core/package-plugins.sh --build" >&2
+  echo "No unimetry_core plugin under Plugins/. Run Native~/core/package-plugins.sh --build" >&2
   exit 1
 fi
-echo "Tracked unimetry_core plugins:"
+echo "Packaged unimetry_core plugins:"
 echo "$core_plugins"
+
+python3 Native~/core/platform/validate-windows.py \
+  Plugins/Windows/unimetry_core.dll --meta Plugins/Windows/unimetry_core.dll.meta
 
 echo "Validated $package_name $package_version (Unity $unity_version)."

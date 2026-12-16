@@ -9,13 +9,14 @@
 # x86_64-pc-windows-gnu, x86_64-pc-windows-msvc; full Xcode (DEVELOPER_DIR is set below when it
 # is in /Applications); an Android NDK (ANDROID_NDK_HOME, or Unity's bundled one). Each step prints
 # PASS, BUILD-ONLY (built and inspected but cannot run here), or SKIP with the reason.
+# UNIMETRY_REQUIRE_TOOLS=1 makes missing SDKs fail (used by CI).
 set -u
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 core=$(CDPATH= cd -- "$here/.." && pwd)
 cd "$core"
 out="${TMPDIR:-/tmp}/unimetry-platform"
 mkdir -p "$out"
-if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
   DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
   export DEVELOPER_DIR
 fi
@@ -24,6 +25,18 @@ cflags="-O2 -Wall -Wextra -DEXPECT_ABI=$expect_abi"
 failed=0
 
 report() { printf '%-12s %s\n' "$1" "$2"; }
+missing_tool() {
+  if [ "${UNIMETRY_REQUIRE_TOOLS:-0}" = 1 ]; then
+    report "$1" "FAIL $2"; failed=1
+  else
+    report "$1" "SKIP $2"
+  fi
+}
+
+check_exports() {
+  # nm output can have a Mach-O leading underscore or an ELF symbol version.
+  python3 "$here/check-exports.py" "$core/src/ffi.rs"
+}
 
 host() {
   cargo build --release >/dev/null 2>&1 || { report host "FAIL build"; failed=1; return; }
@@ -53,8 +66,12 @@ ios_sim() {
 }
 
 ios_device() {
-  command -v xcrun >/dev/null && xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || { report ios-device "SKIP full Xcode not found"; return; }
-  cargo build --release --target aarch64-apple-ios >/dev/null 2>&1 || { report ios-device "FAIL build"; failed=1; return; }
+  command -v xcrun >/dev/null && xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || { missing_tool ios-device "full Xcode not found"; return; }
+  cargo build --locked --release --target aarch64-apple-ios || { report ios-device "FAIL build"; failed=1; return; }
+  lib=target/aarch64-apple-ios/release/libunimetry_core.a
+  xcrun lipo "$lib" -verify_arch arm64 &&
+    xcrun nm --no-llvm-bc --quiet -gU "$lib" > "$out/ios-exports.txt" &&
+    check_exports < "$out/ios-exports.txt" || { report ios-device "FAIL architecture or ABI exports"; failed=1; return; }
   sdk=$(xcrun --sdk iphoneos --show-sdk-path)
   xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=13.0 -isysroot "$sdk" $cflags -DSTATIC_LINK \
     platform/smoke.c target/aarch64-apple-ios/release/libunimetry_core.a -o "$out/smoke-ios-device" &&
@@ -63,7 +80,7 @@ ios_device() {
 }
 
 android() {
-  ndk="${ANDROID_NDK_HOME:-}"
+  ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
   if [ -z "$ndk" ]; then
     # The NDK of the oldest Unity this package supports (2021.3) is the strictest case.
     for candidate in /Applications/Unity/Hub/Editor/2021.3.*/PlaybackEngines/AndroidPlayer/NDK; do
@@ -72,15 +89,29 @@ android() {
       fi
     done
   fi
-  [ -n "$ndk" ] || { report android "SKIP no NDK (set ANDROID_NDK_HOME)"; return; }
+  [ -n "$ndk" ] && [ -d "$ndk/toolchains/llvm/prebuilt" ] || { missing_tool android "no NDK (set ANDROID_NDK_HOME)"; return; }
   prebuilt=$(find "$ndk/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+  linker="$prebuilt/bin/aarch64-linux-android30-clang"
+  [ -x "$linker" ] || { missing_tool android "NDK arm64 API 30 compiler not found"; return; }
   # NDK r21 (Unity 2021.3) has no libunwind.so, which Rust's std asks for; libgcc provides it.
-  mkdir -p "$out/ndkshim"
-  echo 'INPUT(-lgcc)' > "$out/ndkshim/libunwind.a"
-  CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$prebuilt/bin/aarch64-linux-android30-clang" \
-  RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -L $out/ndkshim" \
-    cargo build --release --target aarch64-linux-android >"$out/android-build.log" 2>&1 || { report android "FAIL build (see $out/android-build.log)"; failed=1; return; }
+  shim_flags=""
+  if grep -q '^Pkg.Revision = 21\.' "$ndk/source.properties"; then
+    mkdir -p "$out/ndkshim"
+    echo 'INPUT(-lgcc)' > "$out/ndkshim/libunwind.a"
+    shim_flags="-L $out/ndkshim"
+  fi
+  CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
+  RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 $shim_flags" \
+    cargo build --locked --release --target aarch64-linux-android || { report android "FAIL build"; failed=1; return; }
   so=target/aarch64-linux-android/release/libunimetry_core.so
+  "$prebuilt/bin/llvm-nm" -D --defined-only "$so" > "$out/android-exports.txt" &&
+    check_exports < "$out/android-exports.txt" || { report android "FAIL ABI exports"; failed=1; return; }
+  "$prebuilt/bin/llvm-readelf" -h "$so" > "$out/android-header.txt" &&
+    grep -q 'Class:.*ELF64' "$out/android-header.txt" &&
+    grep -q 'Machine:.*AArch64' "$out/android-header.txt" &&
+    grep -q 'Type:.*DYN' "$out/android-header.txt" || { report android "FAIL not an AArch64 ELF64 shared object"; failed=1; return; }
+  "$prebuilt/bin/llvm-readelf" -lW "$so" > "$out/android-segments.txt" || { failed=1; return; }
+  python3 "$here/check-android-alignment.py" < "$out/android-segments.txt" || { report android "FAIL LOAD alignment"; failed=1; return; }
   exports=$("$prebuilt/bin/llvm-nm" -D --defined-only "$so" | grep -c ' T unimetry_')
   align=$("$prebuilt/bin/llvm-readelf" -lW "$so" | awk '/LOAD/ {print $NF}' | sort -u | tr '\n' ' ')
   needed=$("$prebuilt/bin/llvm-readelf" -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')
