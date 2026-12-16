@@ -4,4 +4,8 @@
     <type fullname="System.Diagnostics.ActivityTraceId" preserve="all" />
     <type fullname="System.Diagnostics.ActivitySpanId" preserve="all" />
   </assembly>
+  <assembly fullname="Unimetry.Runtime">
+    <type fullname="Unimetry.Internal.NativeExportTransport" preserve="all" />
+    <type fullname="Unimetry.Internal.NativeCoreFfi" preserve="all" />
+  </assembly>
 </linker>

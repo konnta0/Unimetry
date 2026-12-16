@@ -65,9 +65,9 @@ namespace Unimetry.Tests
         [Test]
         public void Initialize_NativeBackend_FallsBackOrAttachesWithoutFailingPipelines()
         {
-            // Package builds do not ship unimetry_core; sample players may. Either outcome must
-            // leave the managed record/export pipelines running and ActiveBackend = Managed.
-            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("\\[Unimetry\\] Native backend"));
+            // Package builds do not ship unimetry_core → Managed + reason.
+            // Sample with a loaded dylib → ActiveBackend = Native and empty fallback reason.
+            // Either way, Initialize must not throw and public APIs must remain usable.
             UnimetryClient.Initialize(new UnimetryOptions
             {
                 Backend = TelemetryBackend.Native,
@@ -78,8 +78,23 @@ namespace Unimetry.Tests
             });
 
             Assert.IsTrue(UnimetryClient.IsInitialized);
-            Assert.AreEqual(TelemetryBackend.Managed, UnimetryClient.ActiveBackend);
-            Assert.IsFalse(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
+            if (UnimetryClient.ActiveBackend == TelemetryBackend.Native)
+            {
+                Assert.IsTrue(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
+            }
+            else
+            {
+                Assert.AreEqual(TelemetryBackend.Managed, UnimetryClient.ActiveBackend);
+                Assert.IsFalse(string.IsNullOrEmpty(UnimetryClient.BackendFallbackReason));
+            }
+
+            Assert.DoesNotThrow(() => UnimetryMetric.AddCounter("native.backend.probe", 1d));
+            Assert.DoesNotThrow(() =>
+            {
+                using (UnimetryTrace.Start("native.backend.span"))
+                {
+                }
+            });
         }
 
         [Test]

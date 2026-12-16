@@ -84,22 +84,23 @@ namespace Unimetry
             var pipelineBackend = TelemetryBackend.Managed;
             if (requested == TelemetryBackend.Native)
             {
-                // Full native hot-path migration is still in progress. Probe + init the process-wide
-                // engine when the library is present; record/export pipelines stay managed until
-                // Phase 6 quality gates clear defaulting. Missing library → managed-only.
+                // Opt-in only. Default shipping backend remains Managed.
                 if (!Internal.NativeCoreHost.TryInitialize(out var nativeReason))
                 {
                     fallbackReason = nativeReason;
                     UnityEngine.Debug.LogWarning(
                         "[Unimetry] Native backend unavailable (" + nativeReason + "); using managed runtime.");
                 }
+                else if (!Internal.NativeExportTransport.TryStart(options, out var exportReason))
+                {
+                    Internal.NativeCoreHost.Shutdown();
+                    fallbackReason = "native_export_start_failed: " + exportReason;
+                    UnityEngine.Debug.LogWarning(
+                        "[Unimetry] Native export failed to start (" + exportReason + "); using managed runtime.");
+                }
                 else
                 {
-                    fallbackReason = "native_core_attached_pipelines_managed";
-                    UnityEngine.Debug.LogWarning(
-                        "[Unimetry] Native backend selected: core engine initialized, but the shipping " +
-                        "record/export pipelines still use the managed runtime until migration completes. " +
-                        "Native is not the default.");
+                    pipelineBackend = TelemetryBackend.Native;
                 }
             }
 
@@ -111,7 +112,7 @@ namespace Unimetry
                     throw new InvalidOperationException("Unimetry is already initialized.");
                 }
 
-                created = new UnimetryRuntime(options);
+                created = new UnimetryRuntime(options, pipelineBackend);
                 created.Start();
 #if !UNIMETRY_UNITASK
                 CaptureMainThreadContext();

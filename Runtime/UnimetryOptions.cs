@@ -10,7 +10,9 @@ namespace Unimetry
     {
         /// <summary>
         /// Telemetry implementation. Defaults to <see cref="TelemetryBackend.Managed"/>.
-        /// <see cref="TelemetryBackend.Native"/> is experimental and falls back to managed when the native library is unavailable.
+        /// <see cref="TelemetryBackend.Native"/> is opt-in: when the library and export worker start,
+        /// metrics/spans/error-logs use the native record path; events stay managed until native event FFI lands.
+        /// Init or export failure falls back to managed. Native is not the package default.
         /// </summary>
         public TelemetryBackend Backend { get; set; } = TelemetryBackend.Managed;
 

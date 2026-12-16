@@ -77,7 +77,9 @@ namespace Unimetry
             string spanId,
             string parentSpanId,
             long startUnixNano,
-            ResourceSnapshot resource = null)
+            ResourceSnapshot resource = null,
+            ulong nativeHandle = 0,
+            bool usesNative = false)
         {
             Name = name ?? string.Empty;
             TraceId = traceId ?? string.Empty;
@@ -85,9 +87,15 @@ namespace Unimetry
             ParentSpanId = parentSpanId ?? string.Empty;
             this.startUnixNano = startUnixNano;
             Resource = resource;
+            NativeHandle = nativeHandle;
+            UsesNative = usesNative;
         }
 
         internal static UnimetrySpan Inactive { get; } = new UnimetrySpan(string.Empty, string.Empty, string.Empty, string.Empty, 0);
+
+        internal ulong NativeHandle { get; }
+
+        internal bool UsesNative { get; }
 
         /// <summary>Span name.</summary>
         public string Name { get; }

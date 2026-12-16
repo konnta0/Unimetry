@@ -1,17 +1,14 @@
 using System;
-using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace Unimetry.Internal
 {
     /// <summary>
     /// Soft probe and lifecycle helpers for the optional native core (Phase 6).
-    /// The shipping hot path stays managed until native is explicitly selected and quality gates pass.
     /// P/Invoke failures (missing library or entry point) are treated as "unavailable", never as a crash.
     /// </summary>
     internal static class NativeCoreHost
     {
-        private const string DllName = "unimetry_core";
         private static readonly object Gate = new object();
         private static bool probed;
         private static bool available;
@@ -80,7 +77,7 @@ namespace Unimetry.Internal
 
                 try
                 {
-                    var code = unimetry_init();
+                    var code = NativeCoreFfi.unimetry_init();
                     if (code != 0)
                     {
                         lastReason = "unimetry_init returned " + code;
@@ -110,9 +107,11 @@ namespace Unimetry.Internal
             }
         }
 
-        /// <summary>Stops the native core if this process initialized it.</summary>
+        /// <summary>Stops export (if started) and the native core if this process initialized it.</summary>
         internal static void Shutdown()
         {
+            NativeExportTransport.Stop();
+            NativeRecordBridge.Deactivate();
             lock (Gate)
             {
                 if (!initialized)
@@ -122,7 +121,7 @@ namespace Unimetry.Internal
 
                 try
                 {
-                    unimetry_shutdown();
+                    NativeCoreFfi.unimetry_shutdown();
                 }
                 catch (Exception exception)
                 {
@@ -145,7 +144,7 @@ namespace Unimetry.Internal
             probed = true;
             try
             {
-                var version = unimetry_abi_version();
+                var version = NativeCoreFfi.unimetry_abi_version();
                 if (version == 0)
                 {
                     available = false;
@@ -167,20 +166,5 @@ namespace Unimetry.Internal
                 lastReason = exception.GetType().Name + ": " + exception.Message;
             }
         }
-
-#if UNITY_IOS && !UNITY_EDITOR
-        private const string ResolvedDll = "__Internal";
-#else
-        private const string ResolvedDll = DllName;
-#endif
-
-        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl)]
-        private static extern uint unimetry_abi_version();
-
-        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int unimetry_init();
-
-        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int unimetry_shutdown();
     }
 }

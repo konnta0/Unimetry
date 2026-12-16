@@ -16,9 +16,10 @@ The **default shipping path remains managed**. Native is opt-in and not producti
 | Disk full / oversize / write reject | P0 | Done | `push_rejects_when_batch_exceeds_budget`, drop-oldest |
 | Shutdown during export | P0 | Done | `stop_while_exporting_joins_without_deadlock` |
 | Platform matrix vocabulary | P0 | Done | BUILD-ONLY ≠ runtime verified |
-| Backend switch + init fallback | P0 | Done (pipelines still managed) | `TelemetryBackend`, `NativeCoreHost`, client test |
+| Backend switch + init fallback | P0 | Done | `TelemetryBackend`, `NativeCoreHost`, client test |
 | Domain reload native shutdown | P0 | Done | `NativeCoreDomainReload` |
-| Native record-path migration | P0 | In progress | Not default; not wired to Event/Metric/Trace pipelines yet |
+| Native record/export pipelines (opt-in) | P0 | In progress | Metrics/spans/error-logs native; events still managed; not default |
+| Persistence path policy (no delete on switch) | P0 | Defined | `NativePersistence`; encryption for native disk still pending |
 | ActivitySource / Meter comparison | P2 | Independent task | Existing `results/activity-source/` |
 | 4-thread scalability | P1 | Deferred | Target kept; no optimize now |
 
@@ -69,6 +70,17 @@ Implementation: bounded retry then counted drop; no locks that wait on consumers
 
 `results/quality-platform/platform-validation.txt` (ABI 5).
 
+## Persistence compatibility (Managed ↔ Native)
+
+| Rule | Behaviour |
+| --- | --- |
+| Paths | Managed: `unimetry/queue.json`, `events.json` (UMQ1). Native: `unimetry/native/export.queue` (ACK FIFO). Never the same file. |
+| Upgrade / switch | Do **not** delete the other backend's unsent data. |
+| Native active | Managed flusher still drains legacy/crash `queue.json` + events; metrics/spans/error-logs use native export only (no dual metrics POST). |
+| Managed fallback | Leave `export.queue` on disk; next successful Native start resumes ACK worker. |
+| Native disk protection | Still plaintext length-prefixed batches — OfflineProtector-equivalent **pending** before defaulting. |
+| ACK crash before ack | Batch remains; covered by `peek_survives_until_ack`. |
+
 ## Phase 6 migration gates
 
 | Gate | Status |
@@ -77,8 +89,11 @@ Implementation: bounded retry then counted drop; no locks that wait on consumers
 | Init failure → managed fallback + reason | Done |
 | Domain reload / quit shuts down native | Done |
 | ACK durable queue | Done |
+| Native metrics/spans/error-logs via Public API | Done (opt-in; requires `unimetry_core`) |
+| Native events + IL weaving on native buffer | **Pending** (events stay on managed `EventBuffer`) |
+| Native disk encryption parity | **Pending** |
 | Package ships `unimetry_core` by default | **No** (see `DISTRIBUTION.md`) |
-| Native used for record/export pipelines | **No** |
+| Dual-backend EditMode + IL2CPP Release public-API benches | **Pending** |
 | Default backend flipped to Native | **Blocked** until gates above + platform device coverage |
 
 ## Rules

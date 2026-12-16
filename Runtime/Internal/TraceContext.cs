@@ -16,11 +16,24 @@ namespace Unimetry.Internal
         private static readonly List<KeyValuePair<string, string>> BaggageItems = new List<KeyValuePair<string, string>>(MaxBaggage);
         private static Action<PendingExport> spanRecorder;
         private static Func<ResourceSnapshot> resourceProvider;
+        private static volatile bool useNative;
 
         public static void SetSpanRecorder(Action<PendingExport> recorder, Func<ResourceSnapshot> provider = null)
         {
+            useNative = false;
             spanRecorder = recorder;
             resourceProvider = provider;
+        }
+
+        /// <summary>
+        /// Records finished spans through the native core instead of the managed queue.
+        /// </summary>
+        public static void ConfigureNative(Func<ResourceSnapshot> provider = null)
+        {
+            spanRecorder = null;
+            resourceProvider = provider;
+            useNative = true;
+            NativeRecordBridge.Activate();
         }
 
         public static void Clear()
@@ -28,6 +41,7 @@ namespace Unimetry.Internal
             Slot.Value = null;
             spanRecorder = null;
             resourceProvider = null;
+            useNative = false;
             lock (BaggageGate)
             {
                 BaggageItems.Clear();
@@ -121,6 +135,7 @@ namespace Unimetry.Internal
         {
             var parentTrace = string.Empty;
             var parentSpan = string.Empty;
+            var remote = false;
             if (!TryReadActivity(out parentTrace, out parentSpan))
             {
                 var current = Slot.Value;
@@ -128,7 +143,13 @@ namespace Unimetry.Internal
                 {
                     parentTrace = current.TraceId;
                     parentSpan = current.SpanId;
+                    remote = current.Remote;
                 }
+            }
+
+            if (useNative)
+            {
+                return StartNative(name, parentTrace, parentSpan, remote);
             }
 
             var traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
@@ -162,6 +183,12 @@ namespace Unimetry.Internal
             if (current != null && string.Equals(current.SpanId, span.SpanId, StringComparison.Ordinal))
             {
                 Slot.Value = current.Previous;
+            }
+
+            if (span.UsesNative)
+            {
+                NativeRecordBridge.EndSpan(span.NativeHandle);
+                return;
             }
 
             var recorder = spanRecorder;
@@ -200,6 +227,50 @@ namespace Unimetry.Internal
                 Resource = span.Resource,
             };
             recorder(export);
+        }
+
+        private static UnimetrySpan StartNative(
+            string name,
+            string parentTrace,
+            string parentSpan,
+            bool remote)
+        {
+            if (!NativeRecordBridge.TryStartSpan(
+                    name,
+                    parentTrace,
+                    parentSpan,
+                    remote,
+                    out var handle,
+                    out var traceId,
+                    out var spanId,
+                    out var resolvedParent,
+                    out var startNano))
+            {
+                // Fall back to a local non-exported span so callers keep a valid context.
+                traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
+                spanId = IdGenerator.CreateSpanId();
+                resolvedParent = parentSpan ?? string.Empty;
+                startNano = EventClock.UnixNano();
+                handle = 0;
+            }
+
+            Slot.Value = new Frame
+            {
+                TraceId = traceId,
+                SpanId = spanId,
+                ParentSpanId = resolvedParent ?? string.Empty,
+                Remote = false,
+                Previous = Slot.Value,
+            };
+            return new UnimetrySpan(
+                name,
+                traceId,
+                spanId,
+                resolvedParent ?? string.Empty,
+                startNano,
+                resourceProvider?.Invoke(),
+                handle,
+                usesNative: true);
         }
 
         public static void ApplyToError(ref string traceId, ref string parentSpanId)

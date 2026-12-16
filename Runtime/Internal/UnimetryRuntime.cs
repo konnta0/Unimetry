@@ -14,6 +14,7 @@ namespace Unimetry.Internal
     internal sealed class UnimetryRuntime : IDisposable
     {
         private readonly UnimetryOptions options;
+        private readonly TelemetryBackend pipelineBackend;
         private readonly ErrorCapture errorCapture;
         private readonly PersistentQueue queue;
         private readonly BackgroundFlusher flusher;
@@ -26,17 +27,21 @@ namespace Unimetry.Internal
         private int crashIngested;
         private bool started;
 
-        public UnimetryRuntime(UnimetryOptions options)
+        public UnimetryRuntime(UnimetryOptions options, TelemetryBackend pipelineBackend = TelemetryBackend.Managed)
         {
             this.options = options;
+            this.pipelineBackend = pipelineBackend;
             resourceState = new ResourceState(options);
             queue = new PersistentQueue(options.MaxQueueSize);
             exporter = new OtlpExporter(options);
             eventBuffer = new EventBuffer(options.MaxEventBuffer, resourceState, options.Sanitizer);
-            metricBuffer = new MetricBuffer(
-                EventClock.UnixNano(),
-                options.MaxInstruments,
-                options.MaxAttributes);
+            // Native backend records metrics in-process; skip the managed buffer to avoid dual export.
+            metricBuffer = pipelineBackend == TelemetryBackend.Native
+                ? null
+                : new MetricBuffer(
+                    EventClock.UnixNano(),
+                    options.MaxInstruments,
+                    options.MaxAttributes);
             var root = Path.Combine(Application.persistentDataPath, "unimetry");
             crashStore = new CrashArtifactStore(Path.Combine(root, "crashes"));
             breadcrumbs = new BreadcrumbLog(
@@ -62,9 +67,27 @@ namespace Unimetry.Internal
             }
 
             started = true;
+            // Events stay on the managed EventBuffer until native event FFI lands (stage 2).
             EventPipeline.Configure(eventBuffer, options.LogWriter, options.CaptureEvents);
-            MetricPipeline.Configure(metricBuffer, options.CaptureMetrics);
-            TraceContext.SetSpanRecorder(EnqueueSpan, resourceState.Capture);
+            if (pipelineBackend == TelemetryBackend.Native)
+            {
+                MetricPipeline.ConfigureNative(options.CaptureMetrics);
+                if (options.ExportErrorSpans)
+                {
+                    TraceContext.ConfigureNative(resourceState.Capture);
+                }
+                else
+                {
+                    // Keep parent context without exporting finished spans (matches managed EnqueueSpan gate).
+                    TraceContext.SetSpanRecorder(null, resourceState.Capture);
+                }
+            }
+            else
+            {
+                MetricPipeline.Configure(metricBuffer, options.CaptureMetrics);
+                TraceContext.SetSpanRecorder(EnqueueSpan, resourceState.Capture);
+            }
+
             if (options.CaptureNativeCrashes)
             {
                 crashStore.EnsureDirectory();
@@ -79,6 +102,8 @@ namespace Unimetry.Internal
             }
 
             errorCapture.Start();
+            // Managed flusher still drains events + legacy/crash queue. Metrics/spans/logs for Native
+            // go through NativeExportTransport (started before this runtime when ActiveBackend is Native).
             flusher.Start();
         }
 
@@ -140,6 +165,7 @@ namespace Unimetry.Internal
             TraceContext.Clear();
             EventPipeline.Configure(null, null, false);
             MetricPipeline.Configure(null, false);
+            NativeRecordBridge.Deactivate();
             errorCapture.Dispose();
             flusher.Dispose();
         }
@@ -169,6 +195,17 @@ namespace Unimetry.Internal
                 unixNano,
                 unixNano);
             EventPipeline.EmitLog(in entry);
+
+            if (pipelineBackend == TelemetryBackend.Native)
+            {
+                // Filter + sanitizer already applied; native export worker owns delivery.
+                var body = string.IsNullOrEmpty(sanitized.ExceptionType)
+                    ? sanitized.Message
+                    : sanitized.ExceptionType + ": " + sanitized.Message;
+                NativeRecordBridge.EmitLog(body, (uint)severity, (ulong)unixNano);
+                return;
+            }
+
             var export = PendingExport.FromCapturedError(sanitized, options.ExportErrorSpans);
             if (!ReferenceEquals(sanitized, capturedError))
             {

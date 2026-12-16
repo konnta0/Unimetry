@@ -477,12 +477,14 @@ Single-thread performance optimization is **closed**; preserve the Release basel
 Started (not defaulted):
 
 - ACK-based durable disk queue (`peek` + `ack_front`) for at-least-once toward the sink API except capacity drop (`QUALITY.md`, `export/disk.rs`)
-- Opt-in `TelemetryBackend` on options/settings; init probes native and **falls back to managed**; record/export pipelines stay managed
+- Opt-in `TelemetryBackend`: on success, Public API metrics/spans/error-logs use native record + callback export; events stay managed; managed metrics POST is skipped to prevent dual send
+- Init/export failure → managed fallback; `ActiveBackend` reflects the pipeline actually used
 - Domain reload / quit shuts down native (`NativeCoreDomainReload`)
+- Persistence paths separated (`NativePersistence`); native disk encryption still pending
 - Distribution rules in `DISTRIBUTION.md` (do not ship `unimetry_core` in the package by default yet)
 - BUILD-ONLY platforms are not treated as runtime-verified
 
-Blocked for defaulting Native: full pipeline migration, broader device runtime coverage, remaining quality gates in `QUALITY.md`.
+Still open before defaulting Native: native events FFI, native disk encryption, public-API IL2CPP Release benches (preserve existing baselines; no single-thread optimize), dual-backend EditMode suite, device runtime beyond BUILD-ONLY, package binary layout + size recording.
 
 ActivitySource/Meter comparison remains an independent task. 4-thread target is kept without further optimization for now.
 

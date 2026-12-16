@@ -207,7 +207,8 @@ namespace Unimetry.Internal
 
         private async AsyncTask ExportMetricsAsync(CancellationToken cancellationToken)
         {
-            if (!options.CaptureMetrics)
+            // Native backend owns metrics export; avoid a second managed metrics POST.
+            if (!options.CaptureMetrics || metricBuffer == null)
             {
                 return;
             }
