@@ -1,0 +1,61 @@
+Independent review; Unity 2021.3.12f1 Editor Mono; 2026-12-17
+Filters: MetricHandleTests;MetricTests;HotPathAllocationTests;Initialize_ConfiguresMetricCaptureAndShutdownDisablesIt;Metrics_PreregisteredSeries_MatchTheManagedBuffer
+Result: Passed; total 39; passed 39; failed 0; skipped 0
+Unimetry.Tests.HotPathAllocationTests.AddCounter_DoesNotAllocateForAnExistingAttributedSeries: Passed
+Unimetry.Tests.HotPathAllocationTests.AddCounter_DoesNotAllocateForAnExistingSeries: Passed
+Unimetry.Tests.HotPathAllocationTests.BuildLogsPayload_AllocatesLittleBeyondTheResultString: Passed
+Unimetry.Tests.HotPathAllocationTests.BuildLogsPayload_FormatsIntegersWithInvariantDigits: Passed
+Unimetry.Tests.HotPathAllocationTests.BuildMetricsPayload_FormatsDoublesWithRoundTripInvariant: Passed
+Unimetry.Tests.HotPathAllocationTests.Capture_DoesNotAllocateWhenTheResourceIsUnchanged: Passed
+Unimetry.Tests.HotPathAllocationTests.RecordHistogram_DoesNotAllocateForAnExistingSeries: Passed
+Unimetry.Tests.HotPathAllocationTests.Span_WithoutARecorderDoesNotBuildAnExport: Passed
+Unimetry.Tests.HotPathAllocationTests.TrimmedMetricNames_ShareOneSeries: Passed
+Unimetry.Tests.MetricHandleTests.AllKinds_PreserveValidationGaugeLatestAndHistogramBuckets: Passed
+Unimetry.Tests.MetricHandleTests.AllocationAndCallbackExport_AllFourPublicHandles: Passed
+Unimetry.Tests.MetricHandleTests.BeforeInit_Disabled_DefaultAndInvalidHandles_AreSafe: Passed
+Unimetry.Tests.MetricHandleTests.CapacityAndDefinitionConflicts_DoNotFallBackToOtherSeries: Passed
+Unimetry.Tests.MetricHandleTests.FixedAttributes_AreCopiedAndShareTheEstablishedDynamicRoute: Passed
+Unimetry.Tests.MetricHandleTests.FixedAttributes_NormalizeTypesDuplicatesAndTheEightAttributePrefix: Passed
+Unimetry.Tests.MetricHandleTests.MixedFixedAndNameBasedProducers_PreserveSumsAndRestartWithoutStaleCaches: Passed
+Unimetry.Tests.MetricHandleTests.RegistrationDoesNotRecordAndRejectedLazyValuesDoNotConsumeCapacity: Passed
+Unimetry.Tests.MetricHandleTests.Restart_ReregistersAllHandleKindsInsteadOfReusingStaleIds: Passed
+Unimetry.Tests.MetricHandleTests.SharedHandle_ConcurrentFirstUseAndRestart_DoNotMisattribute: Passed
+Unimetry.Tests.MetricTests.Attributes_AreOrderIndependentAndCreateSeparateSeries: Passed
+Unimetry.Tests.MetricTests.BuildMetricsPayload_IncludesAllApplicationMetricKindsAndTypedAttributes: Passed
+Unimetry.Tests.MetricTests.BuildMetricsPayload_LimitCounterSwitchIsIndependentOfBuiltInGauges: Passed
+Unimetry.Tests.MetricTests.ConfiguredAttributeLimit_RetainsPrefixAndReportsOncePerBuffer: Passed
+Unimetry.Tests.MetricTests.ConfiguredInstrumentLimit_ReportsOncePerBufferAndRetriesFailedNotification: Passed
+Unimetry.Tests.MetricTests.Counter_AggregatesPositiveDeltasAndResetsAfterCollect: Passed
+Unimetry.Tests.MetricTests.Gauge_ExportsOnlyLatestValueForEachSeries: Passed
+Unimetry.Tests.MetricTests.GaugeRequeue_PreservesValueRecordedWhileExportWasInFlight: Passed
+Unimetry.Tests.MetricTests.Histogram_AggregatesCountSumRangeAndBuckets: Passed
+Unimetry.Tests.MetricTests.MetricName_CannotChangeInstrumentKind: Passed
+Unimetry.Tests.MetricTests.PublicApi_IsNoOpWhileMetricsAreDisabled: Passed
+Unimetry.Tests.MetricTests.Requeue_MergesFailedBatchWithMeasurementsRecordedDuringExport: Passed
+Unimetry.Tests.MetricTests.SeriesLimit_DropsNewSeriesAndKeepsExistingSeriesActive: Passed
+Unimetry.Tests.MetricTests.UpDownCounter_AggregatesPositiveAndNegativeDeltas: Passed
+Unimetry.Tests.NativeCoreEquivalenceTests.Metrics_PreregisteredSeries_MatchTheManagedBuffer(1): Passed
+Unimetry.Tests.NativeCoreEquivalenceTests.Metrics_PreregisteredSeries_MatchTheManagedBuffer(2): Passed
+Unimetry.Tests.NativeCoreEquivalenceTests.Metrics_PreregisteredSeries_MatchTheManagedBuffer(3): Passed
+Unimetry.Tests.NativeCoreEquivalenceTests.Metrics_PreregisteredSeries_MatchTheManagedBuffer(4): Passed
+Unimetry.Tests.NativeCoreEquivalenceTests.Metrics_PreregisteredSeries_MatchTheManagedBuffer(5): Passed
+Unimetry.Tests.UnimetryClientTests.Initialize_ConfiguresMetricCaptureAndShutdownDisablesIt: Passed
+
+Allocation and callback report:
+runtime=Mono unity=2021.3.12f1
+scope=precreated fixed series; warmed runtime and record thread; export off
+managed_positive_control_count=320
+managed_thread_bytes_positive_control=0
+managed_measurement=GC.Alloc calling-thread count
+native_positive_control_count=5 bytes=99
+counter.empty calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+updown.empty calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+gauge.empty calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+histogram.empty calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+counter.fixed calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+updown.fixed calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+gauge.fixed calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+histogram.fixed calls=4096 managed_count=0 managed_bytes=unavailable rust_count=0 rust_bytes=0
+export=counter sum 5; updown sum -3; gauge latest 11; histogram count 2 sum 100 buckets at 25 and 75
+export_payload={"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"fixed-handle-check"}}]},"scopeMetrics":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"metrics":[{"name":"handles.export.counter","unit":"1","sum":{"aggregationTemporality":1,"isMonotonic":true,"dataPoints":[{"asDouble":5.0,"startTimeUnixNano":"1797472142212130416","timeUnixNano":"1797472142213478416"}]}},{"name":"handles.export.updown","unit":"1","sum":{"aggregationTemporality":1,"isMonotonic":false,"dataPoints":[{"asDouble":-3.0,"startTimeUnixNano":"1797472142212130416","timeUnixNano":"1797472142213478416"}]}},{"name":"handles.export.gauge","unit":"By","gauge":{"dataPoints":[{"asDouble":11.0,"timeUnixNano":"1797472142213478416"}]}},{"name":"handles.export.hist","unit":"ms","histogram":{"aggregationTemporality":1,"dataPoints":[{"count":"2","sum":100.0,"startTimeUnixNano":"1797472142212130416","timeUnixNano":"1797472142213478416","bucketCounts":["0","0","0","1","0","1","0","0","0","0","0","0","0","0","0","0"]}]}}]}]}]}
+verify_failures=0

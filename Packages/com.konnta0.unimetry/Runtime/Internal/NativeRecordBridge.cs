@@ -15,7 +15,8 @@ namespace Unimetry.Internal
         private static readonly Dictionary<string, uint> Instruments = new Dictionary<string, uint>(64);
         private static readonly Dictionary<uint, uint> EmptySeries = new Dictionary<uint, uint>(64);
         private static readonly Dictionary<string, uint> SpanNames = new Dictionary<string, uint>(64);
-        private static bool active;
+        private static volatile bool active;
+        private static long metricEpoch;
 
         internal static bool IsActive
         {
@@ -35,6 +36,7 @@ namespace Unimetry.Internal
                 Instruments.Clear();
                 EmptySeries.Clear();
                 SpanNames.Clear();
+                metricEpoch++;
                 active = true;
             }
         }
@@ -48,6 +50,65 @@ namespace Unimetry.Internal
                 EmptySeries.Clear();
                 SpanNames.Clear();
             }
+        }
+
+        // Gate covers both registration and the numeric FFI call. Deactivate drains these
+        // calls before NativeCoreHost resets the native registry, so IDs cannot cross runtimes.
+        internal sealed class FixedMetricSeries
+        {
+            internal readonly string Name;
+            internal readonly string Unit;
+            internal readonly uint Kind;
+            internal readonly MetricAttribute[] Attributes;
+            internal long Epoch = -1;
+            internal uint Id;
+
+            internal FixedMetricSeries(string name, string unit, uint kind, MetricAttribute[] attributes)
+            {
+                Name = name;
+                Unit = unit;
+                Kind = kind;
+                Attributes = attributes == null ? null : (MetricAttribute[])attributes.Clone();
+            }
+        }
+
+        internal static FixedMetricSeries CreateFixedSeries(string name, string unit, uint kind, MetricAttribute[] attributes)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            var series = new FixedMetricSeries(name, unit, kind, attributes);
+            lock (Gate)
+            {
+                if (active && UnimetryMetric.IsEnabled) RegisterFixed(series);
+            }
+            return series;
+        }
+
+        internal static void RecordFixed(FixedMetricSeries series, double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || (series.Kind == 0u && value <= 0d)) return;
+            lock (Gate)
+            {
+                if (!active || !UnimetryMetric.IsEnabled) return;
+                if (series.Epoch != metricEpoch) RegisterFixed(series);
+                if (series.Id != 0) NativeCoreFfi.unimetry_metric_record(series.Id, value);
+            }
+        }
+
+        private static void RegisterFixed(FixedMetricSeries series)
+        {
+            series.Epoch = metricEpoch;
+            series.Id = 0;
+            if (!TryRegisterInstrument(series.Name, series.Unit, series.Kind, out var instrument)) return;
+            if (series.Attributes == null || series.Attributes.Length == 0)
+            {
+                if (TryGetEmptySeries(instrument, out var id)) series.Id = id;
+            }
+            else
+            {
+                series.Id = RecordWithAttributes(instrument, 0d, series.Attributes, register: true);
+            }
+            // Failed registration stays inert for this runtime. Never reuse an old ID or
+            // fall back to an attribute-free series when a capacity/kind/unit check fails.
         }
 
         internal static void AddCounter(string name, double delta, string unit, MetricAttribute[] attributes)
@@ -310,6 +371,14 @@ namespace Unimetry.Internal
             uint kind,
             MetricAttribute[] attributes)
         {
+            lock (Gate)
+            {
+                RecordCore(name, value, unit, kind, attributes);
+            }
+        }
+
+        private static void RecordCore(string name, double value, string unit, uint kind, MetricAttribute[] attributes)
+        {
             if (!active || string.IsNullOrEmpty(name))
             {
                 return;
@@ -334,7 +403,7 @@ namespace Unimetry.Internal
             RecordWithAttributes(instrument, value, attributes);
         }
 
-        private static void RecordWithAttributes(uint instrument, double value, MetricAttribute[] attributes)
+        private static uint RecordWithAttributes(uint instrument, double value, MetricAttribute[] attributes, bool register = false)
         {
             var count = attributes.Length;
             if (count > 8)
@@ -387,7 +456,13 @@ namespace Unimetry.Internal
                     attrs[valid++] = item;
                 }
 
+                if (register)
+                {
+                    uint id = 0;
+                    return NativeCoreFfi.unimetry_metric_series(instrument, attrs, valid, &id) == NativeCoreFfi.Ok ? id : 0;
+                }
                 NativeCoreFfi.unimetry_metric_record_attrs(instrument, value, attrs, valid);
+                return 0;
             }
         }
 
@@ -431,6 +506,16 @@ namespace Unimetry.Internal
                 }
             }
 
+            if (!TryRegisterInstrument(name, unit, kind, out instrument)) return false;
+            lock (Gate)
+            {
+                Instruments[key] = instrument;
+            }
+            return true;
+        }
+
+        private static bool TryRegisterInstrument(string name, string unit, uint kind, out uint instrument)
+        {
             var nameBytes = Encoding.UTF8.GetBytes(name);
             var unitBytes = Encoding.UTF8.GetBytes(unit ?? string.Empty);
             uint slot = 0;
@@ -439,27 +524,10 @@ namespace Unimetry.Internal
             fixed (byte* unitPtr = unitBytes)
             {
                 code = NativeCoreFfi.unimetry_metric_instrument(
-                    namePtr,
-                    nameBytes.Length,
-                    unitPtr,
-                    unitBytes.Length,
-                    kind,
-                    &slot);
+                    namePtr, nameBytes.Length, unitPtr, unitBytes.Length, kind, &slot);
             }
-
-            if (code != NativeCoreFfi.Ok)
-            {
-                instrument = 0;
-                return false;
-            }
-
-            lock (Gate)
-            {
-                Instruments[key] = slot;
-            }
-
-            instrument = slot;
-            return true;
+            instrument = code == NativeCoreFfi.Ok ? slot : 0;
+            return code == NativeCoreFfi.Ok;
         }
 
         private static bool TryGetEmptySeries(uint instrument, out uint series)

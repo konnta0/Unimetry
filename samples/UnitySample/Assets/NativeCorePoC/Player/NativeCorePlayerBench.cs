@@ -78,6 +78,11 @@ namespace Unimetry.NativeCore
                 return NativeCoreManagedScenarios.Measure();
             }
 
+            if (mode == "metric-handles")
+            {
+                return FixedMetricHandleScenarios.Measure();
+            }
+
             if (mode == "activity")
             {
                 if (NativeCoreHooks.ActivityScenarios == null)

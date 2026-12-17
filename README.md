@@ -273,6 +273,27 @@ UnimetryMetric.RecordHistogram(
     new MetricAttribute("mode", "ranked"));
 ```
 
+For fixed metric series in frequently called code, create and retain a typed handle:
+
+```csharp
+var matches = UnimetryMetric.CreateCounter("game.match.started", "{match}",
+    new MetricAttribute("region", "jp"));
+var players = UnimetryMetric.CreateUpDownCounter("game.players.active", "{player}");
+var queue = UnimetryMetric.CreateGauge("game.queue.depth", "{item}",
+    new MetricAttribute("queue", "ranked"));
+var duration = UnimetryMetric.CreateHistogram("game.match.duration", "ms",
+    new MetricAttribute("mode", "ranked"));
+
+matches.Add();
+players.Add(-1);
+queue.Record(7);
+duration.Record(842.5);
+```
+
+These handles use the existing `double` values and instrument semantics. Creation copies the fixed attributes and registers the series when metrics are active. Handles created before initialization bind on their first enabled call; the first call after a runtime restart registers again. Default handles and calls while metrics are disabled are no-ops. Once the series and runtime are warm, handle calls allocate neither managed nor Rust memory and pass only a numeric series ID and value across FFI. Creation, first use in a new runtime, exporter work, and runtime initialization are outside that contract. Keep using the existing name-based methods for attributes that change on each call. See [the fixed-series contract and measurements](docs/METRIC_HANDLES.md), including the existing native exporter limitations.
+
+The current native exporter omits metric series attributes and histogram explicit bounds, min and max for both APIs. Fixed attributes separate aggregation inside the runtime, but do not yet produce distinguishable attributed series downstream; histogram bucket counts alone do not establish a valid explicit histogram payload for a collector.
+
 `ExtractTraceParent` accepts a W3C `traceparent`. `FormatTraceParent` writes the current span as `00-{trace}-{span}-01` for outgoing HTTP. Where `Activity.Current` has a trace, errors use that trace id and parent span. `Runtime/link.xml` keeps `Activity` for IL2CPP when `System.Diagnostics.DiagnosticSource` is present. Gameplay spans export as OTLP traces with status OK. Baggage is copied onto span attributes.
 
 `CaptureMetrics` (default on) exports built-in gauges plus application counters, up/down counters, gauges, and histograms to `/v1/metrics`. The regular built-in gauges are `unity.fps`, `unity.memory.used_bytes`, and `unity.startup.duration_s`. Set `CaptureBuiltInMetrics = false` to stop those three measurements and omit them from export; application metrics and metric-limit counters remain enabled. `CaptureMetricLimitCounters` defaults to true and independently controls the one-shot delta counters `unimetry.metric.attribute_limit_reached` and `unimetry.metric.instrument_limit_reached`. A failed export retries a pending limit notification. When no application metrics, enabled built-in gauges, or enabled limit notifications are pending, the empty metrics request is skipped. The same settings are available in the `UnimetrySettings` asset under **Project Settings > Unimetry**. `AddCounter` accepts positive deltas and exports a monotonic delta sum. `AddUpDownCounter` accepts positive and negative deltas for additive current values. `RecordGauge` exports the latest value recorded before each flush. `RecordHistogram` accepts finite observations and uses the OpenTelemetry default explicit bucket boundaries. All application metric APIs accept typed `MetricAttribute` values, and each metric name plus canonical attribute set is aggregated as a separate time series. Keep attributes low-cardinality: `MaxAttributes` (default 4) controls how many unique attributes are retained per measurement, and `MaxInstruments` (default 128) controls how many distinct time series are retained per initialization. Measurements that would create another series are ignored, while known series continue to aggregate. A metric name has one fixed kind and unit. Metrics are aggregated between flushes; a failed request restores the batch for retry.

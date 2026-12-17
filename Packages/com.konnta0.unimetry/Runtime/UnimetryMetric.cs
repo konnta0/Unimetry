@@ -23,6 +23,31 @@ namespace Unimetry
         }
 
         /// <summary>
+        /// Creates a reusable counter with fixed attributes. Call Add on the returned handle.
+        /// Creation and the first use in a new runtime may allocate; warmed recording does not
+        /// allocate in managed code or Rust (export and initialization are excluded).
+        /// Handles created before initialization bind on first enabled use; default handles are no-ops.
+        /// </summary>
+        /// <remarks>Fixed attributes identify native series; the current native exporter omits series attributes.</remarks>
+        public static CounterHandle CreateCounter(string name, string unit = null, params MetricAttribute[] attributes)
+            => new CounterHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 0u, attributes));
+
+        /// <summary>Creates a fixed-series non-monotonic sum. Call Add with a finite signed delta.</summary>
+        /// <remarks>Fixed attributes identify native series; the current native exporter omits series attributes.</remarks>
+        public static UpDownCounterHandle CreateUpDownCounter(string name, string unit = null, params MetricAttribute[] attributes)
+            => new UpDownCounterHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 1u, attributes));
+
+        /// <summary>Creates a fixed-series gauge. Call Record with the latest finite value.</summary>
+        /// <remarks>Fixed attributes identify native series; the current native exporter omits series attributes.</remarks>
+        public static GaugeHandle CreateGauge(string name, string unit = null, params MetricAttribute[] attributes)
+            => new GaugeHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 2u, attributes));
+
+        /// <summary>Creates a fixed-series histogram using the existing explicit bucket boundaries.</summary>
+        /// <remarks>The current native exporter omits series attributes, explicit bounds, min and max.</remarks>
+        public static HistogramHandle CreateHistogram(string name, string unit = null, params MetricAttribute[] attributes)
+            => new HistogramHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 3u, attributes));
+
+        /// <summary>
         /// Adds a positive delta to a monotonic counter.
         /// The value is ignored when metrics are disabled, the name is empty, or the delta is not positive and finite.
         /// </summary>
@@ -174,4 +199,85 @@ namespace Unimetry
             Internal.MetricPipeline.RecordHistogram(name, value, unit, attributes);
         }
     }
+
+    /// <summary>
+    /// Reusable counter series with immutable name, unit and attributes. Copies share registration.
+    /// Disabled/default calls are ignored; first use after runtime restart registers again.
+    /// Warm calls allocate no managed or Rust memory, excluding exporter and initialization.
+    /// Native validation, capacity limits and aggregation semantics are unchanged.
+    /// </summary>
+    public readonly struct CounterHandle
+    {
+        private readonly Internal.NativeRecordBridge.FixedMetricSeries series;
+        internal CounterHandle(Internal.NativeRecordBridge.FixedMetricSeries series) => this.series = series;
+
+        /// <summary>Adds a finite delta. The monotonic counter accepts only positive deltas.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(double delta = 1d)
+        {
+            if (UnimetryMetric.IsEnabled && series != null)
+                Internal.NativeRecordBridge.RecordFixed(series, delta);
+        }
+    }
+
+    /// <summary>
+    /// Reusable up/down counter series with immutable name, unit and attributes. Copies share registration.
+    /// Disabled/default calls are ignored; first use after runtime restart registers again.
+    /// Warm calls allocate no managed or Rust memory, excluding exporter and initialization.
+    /// Native validation, capacity limits and aggregation semantics are unchanged.
+    /// </summary>
+    public readonly struct UpDownCounterHandle
+    {
+        private readonly Internal.NativeRecordBridge.FixedMetricSeries series;
+        internal UpDownCounterHandle(Internal.NativeRecordBridge.FixedMetricSeries series) => this.series = series;
+
+        /// <summary>Adds a finite positive, zero or negative delta.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(double delta)
+        {
+            if (UnimetryMetric.IsEnabled && series != null)
+                Internal.NativeRecordBridge.RecordFixed(series, delta);
+        }
+    }
+
+    /// <summary>
+    /// Reusable gauge series with immutable name, unit and attributes. Copies share registration.
+    /// Disabled/default calls are ignored; first use after runtime restart registers again.
+    /// Warm calls allocate no managed or Rust memory, excluding exporter and initialization.
+    /// Native validation, capacity limits and aggregation semantics are unchanged.
+    /// </summary>
+    public readonly struct GaugeHandle
+    {
+        private readonly Internal.NativeRecordBridge.FixedMetricSeries series;
+        internal GaugeHandle(Internal.NativeRecordBridge.FixedMetricSeries series) => this.series = series;
+
+        /// <summary>Records the latest finite value for the next collection.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Record(double value)
+        {
+            if (UnimetryMetric.IsEnabled && series != null)
+                Internal.NativeRecordBridge.RecordFixed(series, value);
+        }
+    }
+
+    /// <summary>
+    /// Reusable histogram series with immutable name, unit and attributes. Copies share registration.
+    /// Disabled/default calls are ignored; first use after runtime restart registers again.
+    /// Warm calls allocate no managed or Rust memory, excluding exporter and initialization.
+    /// Native validation, capacity limits and aggregation semantics are unchanged.
+    /// </summary>
+    public readonly struct HistogramHandle
+    {
+        private readonly Internal.NativeRecordBridge.FixedMetricSeries series;
+        internal HistogramHandle(Internal.NativeRecordBridge.FixedMetricSeries series) => this.series = series;
+
+        /// <summary>Records one finite observation into the existing explicit histogram buckets.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Record(double value)
+        {
+            if (UnimetryMetric.IsEnabled && series != null)
+                Internal.NativeRecordBridge.RecordFixed(series, value);
+        }
+    }
+
 }

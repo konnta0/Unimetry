@@ -1,0 +1,17 @@
+runtime=IL2CPP unity=2021.3.12f1
+scope=precreated fixed series; warmed runtime and record thread; export off
+managed_positive_control_count=-1
+managed_thread_bytes_positive_control=0
+managed_measurement=UNAVAILABLE (positive control not observed)
+native_positive_control_count=5 bytes=99
+counter.empty calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+updown.empty calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+gauge.empty calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+histogram.empty calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+counter.fixed calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+updown.fixed calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+gauge.fixed calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+histogram.fixed calls=4096 managed_count=unavailable managed_bytes=unavailable rust_count=0 rust_bytes=0
+export=counter sum 5; updown sum -3; gauge latest 11; histogram count 2 sum 100 buckets at 25 and 75
+export_payload={"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"fixed-handle-check"}}]},"scopeMetrics":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"metrics":[{"name":"handles.export.counter","unit":"1","sum":{"aggregationTemporality":1,"isMonotonic":true,"dataPoints":[{"asDouble":5.0,"startTimeUnixNano":"1797471798866511750","timeUnixNano":"1797471798868516542"}]}},{"name":"handles.export.updown","unit":"1","sum":{"aggregationTemporality":1,"isMonotonic":false,"dataPoints":[{"asDouble":-3.0,"startTimeUnixNano":"1797471798866511750","timeUnixNano":"1797471798868516542"}]}},{"name":"handles.export.gauge","unit":"By","gauge":{"dataPoints":[{"asDouble":11.0,"timeUnixNano":"1797471798868516542"}]}},{"name":"handles.export.hist","unit":"ms","histogram":{"aggregationTemporality":1,"dataPoints":[{"count":"2","sum":100.0,"startTimeUnixNano":"1797471798866511750","timeUnixNano":"1797471798868516542","bucketCounts":["0","0","0","1","0","1","0","0","0","0","0","0","0","0","0","0"]}]}}]}]}]}
+verify_failures=0
