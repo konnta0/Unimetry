@@ -2,11 +2,11 @@
 
 **English** | [日本語](README.ja.md)
 
-A crash and error instrumentation library for Unity. It treats managed exceptions and Unity logs as OpenTelemetry **Logs** and **Traces**, and sends them to a Collector over **OTLP/HTTP (JSON)**.
+A crash and error instrumentation library for Unity. It treats managed exceptions and Unity logs as OpenTelemetry **Logs** and **Traces**, and sends them to a Collector over **OTLP/HTTP (JSON or binary Protobuf)**.
 
 It does not depend on the standard OpenTelemetry .NET SDK. A minimal OTLP exporter is implemented in this package so it can run under Unity's runtime limits (no `Meter`, limited `DiagnosticSource`, and similar constraints).
 
-## Current scope (v0.14.0)
+## Current scope (v0.14.1)
 
 | Area | Status |
 | --- | --- |
@@ -109,6 +109,8 @@ UnimetryClient.Initialize(new UnimetryOptions
 ```
 
 `WithConsoleLog()` writes error logs and events through `Debug.unityLogger`, including a log handler the user has already installed. Use `WithLog` to forward them to your own logger.
+
+JSON remains the default. Select binary export with `Protocol = OtlpProtocol.HttpProtobuf` in `UnimetryOptions`, or choose **Http Protobuf** under **Project Settings > Unimetry > Protocol**. Both use HTTP (typically port 4318) and the same endpoint, headers, and TLS options. See [protocol configuration, durable queue compatibility, and validation](docs/OTLP.md).
 
 ```csharp
 options.WithLog(static (in UnimetryLogEntry entry) =>

@@ -46,11 +46,20 @@ namespace Unimetry.Internal
             Slot.Value = null;
             spanRecorder = null;
             resourceProvider = null;
-            useNative = false;
             lock (BaggageGate)
             {
+                if (useNative)
+                {
+                    for (var index = 0; index < BaggageItems.Count; index++)
+                    {
+                        PushNativeBaggage(BaggageItems[index].Key, string.Empty);
+                    }
+                }
+
                 BaggageItems.Clear();
             }
+
+            useNative = false;
         }
 
         public static bool ExtractTraceParent(string header)
@@ -98,6 +107,11 @@ namespace Unimetry.Internal
                         BaggageItems[index] = new KeyValuePair<string, string>(key, value);
                     }
 
+                    if (useNative)
+                    {
+                        PushNativeBaggage(key, value);
+                    }
+
                     return;
                 }
 
@@ -107,7 +121,17 @@ namespace Unimetry.Internal
                 }
 
                 BaggageItems.Add(new KeyValuePair<string, string>(key, value));
+                if (useNative)
+                {
+                    PushNativeBaggage(key, value);
+                }
             }
+        }
+
+        private static void PushNativeBaggage(string key, string value)
+        {
+            // Best-effort: managed baggage remains authoritative when native is not ready.
+            NativeCoreHost.TrySetBaggage(key, value, out _);
         }
 
         public static string FormatBaggage()

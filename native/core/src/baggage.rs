@@ -121,6 +121,18 @@ impl Baggage {
             _ => Err(ERR_EXPIRED),
         }
     }
+
+    /// Key/value pairs for OTLP span attributes. Empty when `id` is zero or the set expired.
+    pub fn items(&self, id: u32) -> Vec<(String, String)> {
+        if id == 0 {
+            return Vec::new();
+        }
+        let inner = lock(&self.inner);
+        match inner.ring.get((id as usize) % RING) {
+            Some((stored, text)) if *stored == id => parse_items(text),
+            _ => Vec::new(),
+        }
+    }
 }
 
 impl Default for Baggage {
@@ -139,6 +151,20 @@ fn sanitize(value: &str, max_chars: usize) -> String {
         .filter(|&c| c != '=' && c != '\n' && c != '\r' && (c as u32) >= 32)
         .take(max_chars)
         .collect()
+}
+
+fn parse_items(text: &str) -> Vec<(String, String)> {
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let Some(split) = line.find('=') else {
+            continue;
+        };
+        if split == 0 || split >= line.len() - 1 {
+            continue;
+        }
+        items.push((line[..split].to_owned(), line[split + 1..].to_owned()));
+    }
+    items
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -222,5 +248,21 @@ mod tests {
         let mut small = [0u8; 4];
         assert_eq!(b.read(b.current_id(), &mut small), Ok(9));
         assert_eq!(&small, b"key=");
+    }
+
+    #[test]
+    fn items_parses_current_set_and_ignores_expired() {
+        let b = Baggage::new();
+        assert!(b.items(0).is_empty());
+        b.set("user.id", "42");
+        b.set("session.id", "abc");
+        assert_eq!(
+            b.items(b.current_id()),
+            vec![
+                ("user.id".into(), "42".into()),
+                ("session.id".into(), "abc".into())
+            ]
+        );
+        assert!(b.items(9_999_999).is_empty());
     }
 }

@@ -105,6 +105,9 @@ namespace Unimetry.Internal
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_export_flush(ulong timeoutMs);
 
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_baggage_set(byte* key, int keyLen, byte* value, int valueLen);
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct SpanContextRaw
         {

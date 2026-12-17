@@ -236,6 +236,57 @@ namespace Unimetry.Internal
             }
         }
 
+        /// <summary>
+        /// Pushes one baggage key into Native Core. An empty <paramref name="value"/> removes the key.
+        /// No-ops when the core is not initialized.
+        /// </summary>
+        internal static bool TrySetBaggage(string key, string value, out string reason)
+        {
+            lock (Gate)
+            {
+                if (!initialized)
+                {
+                    reason = "native core not initialized";
+                    return false;
+                }
+
+                if (string.IsNullOrEmpty(key))
+                {
+                    reason = "empty key";
+                    return false;
+                }
+
+                try
+                {
+                    var encoding = Encoding.UTF8;
+                    var keyBytes = encoding.GetBytes(key);
+                    var valueBytes = string.IsNullOrEmpty(value) ? Array.Empty<byte>() : encoding.GetBytes(value);
+                    fixed (byte* keyPtr = keyBytes)
+                    fixed (byte* valuePtr = valueBytes)
+                    {
+                        var code = NativeCoreFfi.unimetry_baggage_set(
+                            keyPtr,
+                            keyBytes.Length,
+                            valueBytes.Length == 0 ? null : valuePtr,
+                            valueBytes.Length);
+                        if (code != NativeCoreFfi.Ok)
+                        {
+                            reason = "unimetry_baggage_set returned " + code;
+                            return false;
+                        }
+                    }
+
+                    reason = "ok";
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    reason = exception.GetType().Name + ": " + exception.Message;
+                    return false;
+                }
+            }
+        }
+
         private static int EncodeUtf8(Encoding encoding, string text, byte* destination)
         {
             if (string.IsNullOrEmpty(text))

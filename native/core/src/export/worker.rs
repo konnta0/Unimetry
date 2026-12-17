@@ -268,8 +268,8 @@ impl ExportHandle {
                         stats.wakeups += 1;
                     }
                     // Re-read after wait so a flush that arrived during the wait forces metrics.
-                    let force_metrics = wake.flush_request.load(Ordering::Acquire)
-                        > wake.flush_acked.load(Ordering::Acquire);
+                    let flush_request = wake.flush_request.load(Ordering::Acquire);
+                    let force_metrics = flush_request > wake.flush_acked.load(Ordering::Acquire);
                     run_export_cycle(
                         engine,
                         &config,
@@ -280,8 +280,11 @@ impl ExportHandle {
                         force_metrics,
                         &mut last_metrics,
                     );
-                    ack_flush_if_needed(&wake);
+                    // A request that arrives during this cycle still needs its own
+                    // metrics drain; acknowledging the latest request here loses it.
+                    ack_flush_if_needed(&wake, flush_request);
                 }
+                let flush_request = wake.flush_request.load(Ordering::Acquire);
                 run_export_cycle(
                     engine,
                     &config,
@@ -292,7 +295,7 @@ impl ExportHandle {
                     true,
                     &mut last_metrics,
                 );
-                ack_flush_if_needed(&wake);
+                ack_flush_if_needed(&wake, flush_request);
                 clear_wake();
             })
             .map_err(|_| ERR_STATE)?;
@@ -411,8 +414,7 @@ fn run_export_cycle(
     flush_disk(config, sink, disk, wake);
 }
 
-fn ack_flush_if_needed(wake: &Shared) {
-    let request = wake.flush_request.load(Ordering::Acquire);
+fn ack_flush_if_needed(wake: &Shared, request: u64) {
     let acked = wake.flush_acked.load(Ordering::Acquire);
     if request > acked {
         wake.flush_acked.store(request, Ordering::Release);
@@ -470,15 +472,25 @@ fn drain_traces(
             break;
         }
         let resource = engine.resource_attributes();
+        let name_of = |id| engine.spans().name(id).unwrap_or_else(|| format!("span#{id}"));
+        let baggage_of = |id| engine.baggage().items(id);
         let payload = if config.protobuf {
             encode_traces_proto(
                 &batch[..n],
                 &resource,
                 &config.service_name,
-                |id| engine.spans().name(id).unwrap_or_else(|| format!("span#{id}")),
+                name_of,
+                baggage_of,
             )
         } else {
-            encode_traces_json(&batch[..n], &resource, &config.service_name, |id| format!("span#{id}")).into_bytes()
+            encode_traces_json(
+                &batch[..n],
+                &resource,
+                &config.service_name,
+                name_of,
+                baggage_of,
+            )
+            .into_bytes()
         };
         dispatch(
             if config.protobuf { ExportSignal::TracesProtobuf } else { ExportSignal::Traces },
@@ -798,6 +810,57 @@ pub fn notify_span_queued() {
 mod tests {
     use super::*;
     use crate::engine::Config;
+
+    struct CycleBarrierSink {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        signals: Arc<Mutex<Vec<ExportSignal>>>,
+        blocked: bool,
+    }
+
+    impl ExportSink for CycleBarrierSink {
+        fn send(&mut self, signal: ExportSignal, _: &str, _: &[u8]) -> Result<(), i32> {
+            if !self.blocked {
+                self.blocked = true;
+                self.entered.send(()).unwrap();
+                self.release.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            self.signals.lock().unwrap().push(signal);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn flush_requested_during_a_send_waits_for_a_metrics_cycle() {
+        let engine = Box::leak(Box::new(Engine::new(Config::default()).unwrap()));
+        engine.start();
+        let series = engine.metric_register_plain("pending", "1", Kind::Counter).unwrap();
+        engine.metric_record(series, 7.0).unwrap();
+        let name = engine.span_register_name("in.flight").unwrap();
+        let span = engine.span_start(name, None).unwrap();
+        engine.span_end(span.handle).unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        let handle = Arc::new(ExportHandle::start(engine, ExportConfig {
+            poll_ms: 1, metrics_interval_ms: 60_000, ..Default::default()
+        }, Box::new(CycleBarrierSink {
+            entered: entered_tx, release: release_rx, signals: signals.clone(), blocked: false,
+        })).unwrap());
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let flushing = handle.clone();
+        let flush = thread::spawn(move || flushing.flush(2_000));
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while handle.shared.flush_request.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        release_tx.send(()).unwrap();
+        let result = flush.join().unwrap();
+        let metric_sent_before_ack = signals.lock().unwrap().contains(&ExportSignal::Metrics);
+        match Arc::try_unwrap(handle) { Ok(handle) => handle.stop(), Err(_) => panic!("flush retained handle") }
+        assert_eq!(result, Ok(()));
+        assert!(metric_sent_before_ack, "flush acknowledged a request that arrived after the cycle's metrics decision");
+    }
 
     struct CaptureSink(Arc<Mutex<Vec<(ExportSignal, Vec<u8>)>>>);
     impl ExportSink for CaptureSink {

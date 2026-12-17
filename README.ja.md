@@ -2,11 +2,11 @@
 
 [English](README.md) | **日本語**
 
-Unity 向けのクラッシュ / エラー計装ライブラリ。管理例外と Unity ログを OpenTelemetry の **Logs** と **Traces** として解釈し、**OTLP/HTTP (JSON)** で Collector へ送信します。
+Unity 向けのクラッシュ / エラー計装ライブラリ。管理例外と Unity ログを OpenTelemetry の **Logs** と **Traces** として解釈し、**OTLP/HTTP (JSON またはバイナリ Protobuf)** で Collector へ送信します。
 
 標準の OpenTelemetry .NET SDK に依存せず、Unity のランタイム制約（`Meter` 非対応、`DiagnosticSource` 限定など）を回避するため、最小限の OTLP エクスポーターを自前実装しています。
 
-## 現状のスコープ (v0.14.0)
+## 現状のスコープ (v0.14.1)
 
 | 対象 | 状態 |
 | --- | --- |
@@ -109,6 +109,8 @@ UnimetryClient.Initialize(new UnimetryOptions
 ```
 
 `WithConsoleLog()` はエラーログと Event を `Debug.unityLogger` に出します。ユーザーが差し替えたログハンドラをそのまま通ります。独自のロガーへ渡すときは `WithLog` を使います。
+
+既定は JSON です。`UnimetryOptions` の `Protocol = OtlpProtocol.HttpProtobuf`、または **Project Settings > Unimetry > Protocol** の **Http Protobuf** でバイナリ送信を選択できます。endpoint、headers、TLS 設定は共通です。[設定・旧キューとの互換性・検証結果](docs/OTLP.md)を参照してください。
 
 ```csharp
 options.WithLog(static (in UnimetryLogEntry entry) =>

@@ -7,11 +7,13 @@ use crate::metrics::{Kind, Point};
 use crate::spans::FinishedSpan;
 
 /// Builds an OTLP JSON traces payload for one resource/scope batch.
+/// `baggage_of` resolves a finished span's baggage set id into string attributes.
 pub fn encode_traces_json(
     spans: &[FinishedSpan],
     resource_attrs: &[OwnedAttr],
     fallback_service: &str,
     name_of: impl Fn(u32) -> String,
+    baggage_of: impl Fn(u32) -> Vec<(String, String)>,
 ) -> String {
     let mut out = String::with_capacity(256 + spans.len() * 192);
     out.push_str(r#"{"resourceSpans":[{"resource":{"attributes":["#);
@@ -39,7 +41,23 @@ pub fn encode_traces_json(
         out.push_str(&span.end_unix_nanos.to_string());
         out.push_str(r#"","status":{"code":"#);
         out.push_str(&status_code(span.status).to_string());
-        out.push_str(r#"}}"#);
+        out.push('}');
+        let attrs = baggage_of(span.baggage_id);
+        if !attrs.is_empty() {
+            out.push_str(r#","attributes":["#);
+            for (attr_index, (key, value)) in attrs.iter().enumerate() {
+                if attr_index > 0 {
+                    out.push(',');
+                }
+                out.push_str(r#"{"key":""#);
+                push_json_string(&mut out, key);
+                out.push_str(r#"","value":{"stringValue":""#);
+                push_json_string(&mut out, value);
+                out.push_str(r#""}}"#);
+            }
+            out.push(']');
+        }
+        out.push('}');
     }
     out.push_str("]}]}]}");
     out
@@ -286,10 +304,43 @@ mod tests {
             status: 1,
             flags: FLAG_SAMPLED,
         };
-        let json = encode_traces_json(&[span], &[], "game", |_| "match.load".into());
+        let json = encode_traces_json(&[span], &[], "game", |_| "match.load".into(), |_| Vec::new());
         assert!(json.contains("\"traceId\":\"00000000000000010000000000000002\""));
         assert!(json.contains("match.load"));
         assert!(json.contains(r#""stringValue":"game""#));
+        assert!(!json.contains("\"attributes\":[{\"key\":\"user.id\""));
+    }
+
+    #[test]
+    fn encodes_span_baggage_as_attributes_and_keeps_parent() {
+        let span = FinishedSpan {
+            trace_high: 1,
+            trace_low: 2,
+            span_id: 3,
+            parent_span_id: 9,
+            start_unix_nanos: 10,
+            end_unix_nanos: 20,
+            name_id: 7,
+            baggage_id: 11,
+            status: 1,
+            flags: FLAG_SAMPLED,
+        };
+        let json = encode_traces_json(
+            &[span],
+            &[],
+            "game",
+            |_| "match.load".into(),
+            |id| {
+                assert_eq!(id, 11);
+                vec![
+                    ("user.id".into(), "42".into()),
+                    ("session.id".into(), "abc".into()),
+                ]
+            },
+        );
+        assert!(json.contains(r#""parentSpanId":"0000000000000009""#));
+        assert!(json.contains(r#""key":"user.id","value":{"stringValue":"42"}"#));
+        assert!(json.contains(r#""key":"session.id","value":{"stringValue":"abc"}"#));
     }
 
     #[test]

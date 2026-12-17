@@ -71,12 +71,12 @@ Serialized settings migration (once): Backend `0`/`1` → `Enabled = true`; Back
 
 | Binary | Size |
 | --- | --- |
-| `Plugins/macOS/libunimetry_core.dylib` | 948 432 bytes |
-| `Plugins/iOS/libunimetry_core.a` | 6 568 104 bytes |
+| `Plugins/macOS/libunimetry_core.dylib` | 948 448 bytes |
+| `Plugins/iOS/libunimetry_core.a` | 6 568 168 bytes |
 | `Plugins/Android/libs/arm64-v8a/libunimetry_core.so` | 1 375 224 bytes |
 | `Plugins/Android/libs/armeabi-v7a/libunimetry_core.so` | 941 656 bytes |
-| `Plugins/Android/libs/x86_64/libunimetry_core.so` | 1 374 944 bytes |
-| `Plugins/Windows/unimetry_core.dll` | 1 258 496 bytes |
+| `Plugins/Android/libs/x86_64/libunimetry_core.so` | 1 374 880 bytes |
+| `Plugins/Windows/unimetry_core.dll` | 1 257 984 bytes |
 
 Install with `native/core/package-plugins.sh --build` (host) or `--cross` after `platform/check.sh` (adds iOS/Android when those targets exist).
 

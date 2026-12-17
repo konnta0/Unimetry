@@ -57,17 +57,35 @@ pub fn encode_traces_proto(
     resource_attrs: &[OwnedAttr],
     fallback_service: &str,
     name_of: impl Fn(u32) -> String,
+    baggage_of: impl Fn(u32) -> Vec<(String, String)>,
 ) -> Vec<u8> {
     ExportTraceServiceRequest { resource_spans: vec![ResourceSpans {
         resource: resource(resource_attrs, fallback_service), scope_spans: vec![ScopeSpans {
-            scope: scope(), spans: spans.iter().map(|s| Span {
-                trace_id: trace_id(s.trace_high, s.trace_low), span_id: s.span_id.to_be_bytes().to_vec(),
-                parent_span_id: if s.parent_span_id == 0 { vec![] } else { s.parent_span_id.to_be_bytes().to_vec() },
-                name: name_of(s.name_id), kind: 1, start_time_unix_nano: s.start_unix_nanos,
-                end_time_unix_nano: s.end_unix_nanos,
-                flags: if s.flags & FLAG_SAMPLED != 0 { 1 } else { 0 },
-                status: Some(Status { code: if s.status <= 2 { s.status as i32 } else { 0 }, ..Default::default() }),
-                ..Default::default()
+            scope: scope(), spans: spans.iter().map(|s| {
+                let attributes = baggage_of(s.baggage_id)
+                    .into_iter()
+                    .map(|(key, value)| kv(&key, Value::StringValue(value)))
+                    .collect();
+                Span {
+                    trace_id: trace_id(s.trace_high, s.trace_low),
+                    span_id: s.span_id.to_be_bytes().to_vec(),
+                    parent_span_id: if s.parent_span_id == 0 {
+                        vec![]
+                    } else {
+                        s.parent_span_id.to_be_bytes().to_vec()
+                    },
+                    name: name_of(s.name_id),
+                    kind: 1,
+                    start_time_unix_nano: s.start_unix_nanos,
+                    end_time_unix_nano: s.end_unix_nanos,
+                    attributes,
+                    flags: if s.flags & FLAG_SAMPLED != 0 { 1 } else { 0 },
+                    status: Some(Status {
+                        code: if s.status <= 2 { s.status as i32 } else { 0 },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }
             }).collect(), ..Default::default()
         }], ..Default::default()
     }] }.encode_to_vec()
@@ -293,7 +311,7 @@ mod tests {
     fn traces_have_byte_ids_parent_timestamps_status_and_sampled_flags() {
         let span = FinishedSpan { trace_high: 1, trace_low: 2, span_id: 3, parent_span_id: 4,
             start_unix_nanos: 10, end_unix_nanos: 20, name_id: 1, baggage_id: 0, status: 2, flags: FLAG_SAMPLED };
-        let bytes = encode_traces_proto(&[span], &[], "game", |_| "test.span".into());
+        let bytes = encode_traces_proto(&[span], &[], "game", |_| "test.span".into(), |_| Vec::new());
         let request = ExportTraceServiceRequest::decode(bytes.as_slice()).unwrap();
         let span = &request.resource_spans[0].scope_spans[0].spans[0];
         assert_eq!(span.trace_id, trace_id(1, 2));
@@ -302,6 +320,25 @@ mod tests {
         assert_eq!((span.start_time_unix_nano, span.end_time_unix_nano), (10, 20));
         assert_eq!(span.status.as_ref().unwrap().code, 2);
         assert_eq!(span.flags, 1);
+        assert!(span.attributes.is_empty());
+    }
+
+    #[test]
+    fn traces_emit_baggage_as_span_attributes() {
+        let span = FinishedSpan { trace_high: 1, trace_low: 2, span_id: 3, parent_span_id: 4,
+            start_unix_nanos: 10, end_unix_nanos: 20, name_id: 1, baggage_id: 7, status: 1, flags: FLAG_SAMPLED };
+        let bytes = encode_traces_proto(&[span], &[], "game", |_| "test.span".into(), |id| {
+            assert_eq!(id, 7);
+            vec![("user.id".into(), "42".into())]
+        });
+        let request = ExportTraceServiceRequest::decode(bytes.as_slice()).unwrap();
+        let span = &request.resource_spans[0].scope_spans[0].spans[0];
+        assert_eq!(span.attributes.len(), 1);
+        assert_eq!(span.attributes[0].key, "user.id");
+        assert_eq!(
+            span.attributes[0].value.as_ref().unwrap().value,
+            Some(Value::StringValue("42".into()))
+        );
     }
 
     #[test]
