@@ -27,7 +27,7 @@ jobs:
 
       - name: Build the DLL
         working-directory: native/core
-        run: cargo build --release
+        run: python3 cargo.py build --release
 
       - name: Validate packaged Windows x64 DLL and ABI exports
         run: python native/core/platform/validate-windows.py Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll --meta Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll.meta

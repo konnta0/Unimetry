@@ -1,4 +1,4 @@
-   Compiling unimetry-compare v0.1.0 (./native/core/compare)
+   Compiling unimetry-compare v0.1.0 (<home>/ghq/github.com/konnta0/unimetry/native/core/compare)
     Finished `release` profile [optimized] target(s) in 10.78s
      Running `target/release/unimetry-compare`
 # OpenTelemetry Rust SDK versus unimetry-core hot path

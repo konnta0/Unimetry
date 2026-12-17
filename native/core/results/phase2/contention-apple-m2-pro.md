@@ -1,4 +1,4 @@
-   Compiling unimetry-core v0.1.0 (./native/core)
+   Compiling unimetry-core v0.1.0 (<home>/ghq/github.com/konnta0/unimetry/native/core)
     Finished `release` profile [optimized] target(s) in 8.23s
      Running `target/release/examples/contention`
 ns per operation as seen by the slowest thread (median of 5 runs, 2000000 ops per thread)

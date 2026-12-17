@@ -36,7 +36,7 @@ for arg in "$@"; do
 done
 
 if [[ "$do_build" -eq 1 ]]; then
-  (cd "$root" && cargo build --release)
+  (cd "$root" && python3 "$root/cargo.py" build --release)
 fi
 
 new_guid() {
@@ -76,6 +76,7 @@ install_file() {
   cp -f "$src" "$dest_dir/$dest_name"
   if [[ "$(uname -s)" == "Darwin" ]] && [[ "$dest_name" == *.dylib ]]; then
     strip -x "$dest_dir/$dest_name" 2>/dev/null || true
+    codesign --force --sign - "$dest_dir/$dest_name"
   fi
   if [[ ! -f "$dest_dir/$dest_name.meta" ]]; then
     write_meta_from_template "$meta_template" "$dest_dir/$dest_name.meta"

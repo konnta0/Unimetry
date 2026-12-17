@@ -17,7 +17,7 @@ rustup target add x86_64-pc-windows-gnullvm
 cd native/core
 CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang \
   RUSTFLAGS='-C target-feature=+crt-static' \
-  cargo build --locked --release --target x86_64-pc-windows-gnullvm
+  python3 cargo.py build --locked --release --target x86_64-pc-windows-gnullvm
 ./package-plugins.sh --windows
 cd ../..
 .github/scripts/validate-package.sh

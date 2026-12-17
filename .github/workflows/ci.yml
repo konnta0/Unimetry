@@ -67,10 +67,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Test
-        run: cargo test --lib
+        run: python3 cargo.py test --lib
 
       - name: Release build
-        run: cargo build --release
+        run: python3 cargo.py build --release
 
       - name: Install host plugin into UPM package tree
         working-directory: ${{ github.workspace }}

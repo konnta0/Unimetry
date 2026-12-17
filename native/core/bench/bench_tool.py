@@ -3,9 +3,11 @@
 
 extract   Print the benchmark text a Unity EditMode test wrote into a test-results XML file.
 summarize Print a Markdown table with the median and spread of several runs.
+sanitize  Remove local home/repository paths from saved text files in place.
 """
 
 import re
+from pathlib import Path
 import statistics
 import sys
 
@@ -30,12 +32,30 @@ FRAME_KEYS = [
 ]
 
 
+def sanitize_text(text):
+    # Replace the checkout first so useful repository-relative suffixes survive.
+    for path, replacement in ((Path(__file__).resolve().parents[3], "."),
+                              (Path.home(), "<home>")):
+        value = str(path)
+        for variant in (value, value.replace("\\", "/"),
+                        value.replace("\\", "\\\\"), value.replace("/", "\\/")):
+            text = text.replace(variant, replacement)
+    # Saved logs can come from another machine or an earlier checkout.
+    slash = r"\\?/"
+    home = slash + r"(?:Users|home)" + slash + r"[^/\\\s<>\"']+"
+    checkout = home + slash + "ghq" + slash + r"github\.com" + slash + r"[^/\\\s<>\"']+" + slash + "[Uu]nimetry"
+    text = re.sub(checkout, ".", text)
+    text = re.sub(home, "<home>", text)
+    text = re.sub(r"(?i)[a-z]:[\\/]+Users[\\/]+[^\\/\s<>\"']+", "<home>", text)
+    return text
+
+
 def extract(path):
     text = open(path, encoding="utf-8").read()
     outputs = re.findall(r"<output><!\[CDATA\[(.*?)\]\]></output>", text, re.S)
     if not outputs:
         raise SystemExit("no <output> block in " + path)
-    sys.stdout.write("\n".join(outputs))
+    sys.stdout.write(sanitize_text("\n".join(outputs)))
 
 
 EXTRA_PREFIXES = (
@@ -124,7 +144,7 @@ def print_extras(runs):
     print()
     print("```")
     for line in extras:
-        print(line)
+        print(sanitize_text(line))
     print("```")
     print()
 
@@ -132,7 +152,7 @@ def print_extras(runs):
 def summarize(label, paths):
     runs = [parse_rows(path) for path in paths]
     header = runs[0][0]
-    print("### {}".format(label))
+    print("### {}".format(sanitize_text(label)))
     print()
     print("runs={} runtime={} unity={} rss_source={}".format(
         len(runs), header.get("runtime"), header.get("unity"), header.get("rss_source")))
@@ -189,7 +209,11 @@ def print_latency(runs):
 
 
 def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "extract":
+    if len(sys.argv) >= 3 and sys.argv[1] == "sanitize":
+        for name in sys.argv[2:]:
+            path = Path(name)
+            path.write_text(sanitize_text(path.read_text(encoding="utf-8")), encoding="utf-8")
+    elif len(sys.argv) >= 3 and sys.argv[1] == "extract":
         extract(sys.argv[2])
     elif len(sys.argv) >= 4 and sys.argv[1] == "summarize":
         summarize(sys.argv[2], sys.argv[3:])

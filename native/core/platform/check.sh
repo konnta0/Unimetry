@@ -39,7 +39,7 @@ check_exports() {
 }
 
 host() {
-  cargo build --release >/dev/null 2>&1 || { report host "FAIL build"; failed=1; return; }
+  python3 "$core/cargo.py" build --release >/dev/null 2>&1 || { report host "FAIL build"; failed=1; return; }
   arch=x86_64
   case "$(rustc -vV | sed -n 's/^host: //p')" in aarch64-*) arch=arm64 ;; esac
   clang -arch "$arch" $cflags -o "$out/smoke-host" platform/smoke.c &&
@@ -49,7 +49,7 @@ host() {
 
 ios_sim() {
   command -v xcrun >/dev/null && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 || { report ios-sim "SKIP full Xcode not found"; return; }
-  cargo build --release --target aarch64-apple-ios-sim >/dev/null 2>&1 || { report ios-sim "FAIL build"; failed=1; return; }
+  python3 "$core/cargo.py" build --release --target aarch64-apple-ios-sim >/dev/null 2>&1 || { report ios-sim "FAIL build"; failed=1; return; }
   sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
   xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=13.0 -isysroot "$sdk" $cflags -DSTATIC_LINK \
     platform/smoke.c target/aarch64-apple-ios-sim/release/libunimetry_core.a -o "$out/smoke-ios-sim" || { report ios-sim "FAIL link"; failed=1; return; }
@@ -67,7 +67,7 @@ ios_sim() {
 
 ios_device() {
   command -v xcrun >/dev/null && xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || { missing_tool ios-device "full Xcode not found"; return; }
-  cargo build --locked --release --target aarch64-apple-ios || { report ios-device "FAIL build"; failed=1; return; }
+  python3 "$core/cargo.py" build --locked --release --target aarch64-apple-ios || { report ios-device "FAIL build"; failed=1; return; }
   lib=target/aarch64-apple-ios/release/libunimetry_core.a
   xcrun lipo "$lib" -verify_arch arm64 &&
     xcrun nm --no-llvm-bc --quiet -gU "$lib" > "$out/ios-exports.txt" &&
@@ -102,7 +102,7 @@ android() {
   fi
   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
   RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 $shim_flags" \
-    cargo build --locked --release --target aarch64-linux-android || { report android "FAIL build"; failed=1; return; }
+    python3 "$core/cargo.py" build --locked --release --target aarch64-linux-android || { report android "FAIL build"; failed=1; return; }
   so=target/aarch64-linux-android/release/libunimetry_core.so
   "$prebuilt/bin/llvm-nm" -D --defined-only "$so" > "$out/android-exports.txt" &&
     check_exports < "$out/android-exports.txt" || { report android "FAIL ABI exports"; failed=1; return; }
@@ -121,7 +121,7 @@ android() {
 windows() {
   ok=1
   for target in x86_64-pc-windows-gnu x86_64-pc-windows-msvc; do
-    cargo rustc --release --lib --target "$target" --crate-type staticlib >/dev/null 2>&1 || ok=0
+    python3 "$core/cargo.py" rustc --release --lib --target "$target" --crate-type staticlib >/dev/null 2>&1 || ok=0
   done
   if [ "$ok" = 1 ]; then
     report windows "BUILD-ONLY both Windows targets compile to static libraries (link and LoadLibrary run in CI: .github/workflows/native-core-platform.yml)"

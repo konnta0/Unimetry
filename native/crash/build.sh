@@ -11,10 +11,14 @@ mkdir -p "$plugins/macOS" "$plugins/iOS" \
   "$plugins/Android/libs/x86_64"
 
 clang -dynamiclib -O2 -Wall -Wextra -arch arm64 -arch x86_64 \
+  -fdebug-prefix-map="$repo"=. -fdebug-prefix-map="$HOME"=/redacted \
+  -install_name @rpath/libunimetry_crash.dylib \
   -o "$plugins/macOS/libunimetry_crash.dylib" "$src"
+codesign --force --sign - "$plugins/macOS/libunimetry_crash.dylib"
 
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 xcrun --sdk iphoneos clang -c -O2 -Wall -Wextra -arch arm64 -isysroot "$sdk" \
+  -fdebug-prefix-map="$repo"=. -fdebug-prefix-map="$HOME"=/redacted \
   -o "$crash_dir/unimetry_crash_ios.o" "$src"
 libtool -static -o "$plugins/iOS/libunimetry_crash.a" "$crash_dir/unimetry_crash_ios.o"
 rm -f "$crash_dir/unimetry_crash_ios.o"
@@ -64,8 +68,11 @@ fi
 
 api=22
 "${clang_bin}" --target="aarch64-linux-android${api}" -shared -fPIC -O2 -Wall -Wextra \
+  -fdebug-prefix-map="$repo"=. -fdebug-prefix-map="$HOME"=/redacted -Wl,-soname,libunimetry_crash.so \
   -o "$plugins/Android/libs/arm64-v8a/libunimetry_crash.so" "$src"
 "${clang_bin}" --target="armv7a-linux-androideabi${api}" -shared -fPIC -O2 -Wall -Wextra \
+  -fdebug-prefix-map="$repo"=. -fdebug-prefix-map="$HOME"=/redacted -Wl,-soname,libunimetry_crash.so \
   -o "$plugins/Android/libs/armeabi-v7a/libunimetry_crash.so" "$src"
 "${clang_bin}" --target="x86_64-linux-android${api}" -shared -fPIC -O2 -Wall -Wextra \
+  -fdebug-prefix-map="$repo"=. -fdebug-prefix-map="$HOME"=/redacted -Wl,-soname,libunimetry_crash.so \
   -o "$plugins/Android/libs/x86_64/libunimetry_crash.so" "$src"

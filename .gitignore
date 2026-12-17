@@ -103,6 +103,8 @@ InitTestScene*.unity*
 
 # Rust native-core proof of concept. The dylib is built locally and is not part of the package.
 native/core/target/
+# Raw Unity test XML includes local environment metadata; publish extracted text instead.
+native/core/results/**/*.xml
 samples/UnitySample/Assets/Plugins/
 samples/UnitySample/Assets/Plugins.meta
 samples/UnitySample/Assets/NativeCorePoC/Player/NativeCoreBench.unity

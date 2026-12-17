@@ -24,8 +24,18 @@ if [ ! -x "$app/Contents/MacOS/UnitySample" ]; then
 fi
 k=1
 while [ "$k" -le "$runs" ]; do
+  set +e
   "$app/Contents/MacOS/UnitySample" -batchmode -nographics -logFile /dev/null \
     --bench-mode "${BENCH_MODE:-all}" --bench-out "$out/$kind-run-$k.txt" > /dev/null 2>&1
+  code=$?
+  set -e
+  if [ -f "$out/$kind-run-$k.txt" ]; then
+    python3 "$bench_dir/bench_tool.py" sanitize "$out/$kind-run-$k.txt"
+  fi
+  if [ "$code" -ne 0 ]; then
+    echo "run $k failed with exit code $code" >&2
+    exit "$code"
+  fi
   echo "run $k done"
   k=$((k + 1))
 done

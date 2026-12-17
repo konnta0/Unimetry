@@ -36,6 +36,14 @@ Git installs must use `?path=/Packages/com.konnta0.unimetry` (root is no longer 
 
 Install with `native/core/package-plugins.sh` (`--build` to cargo release first, `--sample` to copy into the Unity sample). `.meta` files are cloned from the crash-helper PluginImporter templates with a new GUID — never hand-written. Sample Editor verification still uses `build.sh` → `Assets/Plugins`.
 
+For native artifacts that will be published, run Cargo through `python3 cargo.py`
+from `native/core`. The build scripts and CI use this wrapper to remap checkout,
+home, and toolchain source paths. macOS libraries use an `@rpath` identity and
+are signed ad hoc after stripping. Before saving compiler or benchmark output,
+run `python3 native/core/bench/bench_tool.py sanitize <text-files...>`; the
+benchmark runners sanitize their result text automatically. Keep raw Unity XML
+and logs out of Git; publish the extracted benchmark text instead.
+
 ## Enable / disable behaviour
 
 | Condition | Result |
