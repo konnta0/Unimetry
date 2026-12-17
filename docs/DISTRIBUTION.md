@@ -31,7 +31,7 @@ Git installs must use `?path=/Packages/com.konnta0.unimetry` (root is no longer 
 | --- | --- | --- |
 | macOS | `Packages/com.konnta0.unimetry/Plugins/macOS/libunimetry_core.dylib` | Editor + OSXStandalone |
 | iOS | `Packages/com.konnta0.unimetry/Plugins/iOS/libunimetry_core.a` | Device; C# uses `__Internal` |
-| Android | `Packages/com.konnta0.unimetry/Plugins/Android/libs/<abi>/libunimetry_core.so` | Matching CPU |
+| Android | `Packages/com.konnta0.unimetry/Plugins/Android/libs/{arm64-v8a,armeabi-v7a,x86_64}/libunimetry_core.so` | Matching CPU (same ABIs as crash helper) |
 | Windows | `Packages/com.konnta0.unimetry/Plugins/Windows/unimetry_core.dll` | Standalone |
 
 Install with `native/core/package-plugins.sh` (`--build` to cargo release first, `--sample` to copy into the Unity sample). `.meta` files are cloned from the crash-helper PluginImporter templates with a new GUID — never hand-written. Sample Editor verification still uses `build.sh` → `Assets/Plugins`.
@@ -74,6 +74,8 @@ Serialized settings migration (once): Backend `0`/`1` → `Enabled = true`; Back
 | `Plugins/macOS/libunimetry_core.dylib` | 948 352 bytes |
 | `Plugins/iOS/libunimetry_core.a` | 26 211 296 bytes |
 | `Plugins/Android/libs/arm64-v8a/libunimetry_core.so` | 1 288 584 bytes |
+| `Plugins/Android/libs/armeabi-v7a/libunimetry_core.so` | 935 708 bytes |
+| `Plugins/Android/libs/x86_64/libunimetry_core.so` | 1 380 648 bytes |
 | `Plugins/Windows/unimetry_core.dll` | 1 252 352 bytes |
 
 Install with `native/core/package-plugins.sh --build` (host) or `--cross` after `platform/check.sh` (adds iOS/Android when those targets exist).

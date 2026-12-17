@@ -154,12 +154,26 @@ if [[ "$do_cross" -eq 1 ]]; then
     installed=1
   fi
 
-  # Android arm64-v8a shared library.
+  # Android shared libraries (same ABIs as libunimetry_crash).
   if install_file \
     "$root/target/aarch64-linux-android/release/libunimetry_core.so" \
     "$plugins/Android/libs/arm64-v8a" \
     "libunimetry_core.so" \
     "$plugins/Android/libs/arm64-v8a/libunimetry_crash.so.meta"; then
+    installed=1
+  fi
+  if install_file \
+    "$root/target/armv7-linux-androideabi/release/libunimetry_core.so" \
+    "$plugins/Android/libs/armeabi-v7a" \
+    "libunimetry_core.so" \
+    "$plugins/Android/libs/armeabi-v7a/libunimetry_crash.so.meta"; then
+    installed=1
+  fi
+  if install_file \
+    "$root/target/x86_64-linux-android/release/libunimetry_core.so" \
+    "$plugins/Android/libs/x86_64" \
+    "libunimetry_core.so" \
+    "$plugins/Android/libs/x86_64/libunimetry_crash.so.meta"; then
     installed=1
   fi
 

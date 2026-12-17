@@ -77,6 +77,8 @@ required=(
   "$pkg/Plugins/macOS/libunimetry_core.dylib"
   "$pkg/Plugins/Windows/unimetry_core.dll"
   "$pkg/Plugins/Android/libs/arm64-v8a/libunimetry_core.so"
+  "$pkg/Plugins/Android/libs/armeabi-v7a/libunimetry_core.so"
+  "$pkg/Plugins/Android/libs/x86_64/libunimetry_core.so"
   "$pkg/Plugins/iOS/libunimetry_core.a"
 )
 

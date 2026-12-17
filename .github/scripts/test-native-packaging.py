@@ -29,17 +29,19 @@ with tempfile.TemporaryDirectory(prefix="unimetry-packaging-") as temp:
         ("windows-latest", "unimetry_core.dll"),
         ("ios-arm64", "libunimetry_core.a"),
         ("android-arm64-v8a", "libunimetry_core.so"),
+        ("android-armeabi-v7a", "libunimetry_core.so"),
+        ("android-x86_64", "libunimetry_core.so"),
     )
     for platform, name in libraries:
         source = artifacts / f"unimetry-core-release-{platform}" / name
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(f"{platform} {name}")
     run(["bash", stage, artifacts, staged])
-    assert len(list(staged.iterdir())) == 7
+    assert len(list(staged.iterdir())) == 9
     for platform, name in libraries:
         assert (staged / f"{platform}-{name}").read_text() == f"{platform} {name}"
     run(["bash", stage, artifacts, staged], success=False)
-    for platform, name in libraries[-2:]:
+    for platform, name in libraries[-3:]:
         source = artifacts / f"unimetry-core-release-{platform}" / name
         contents = source.read_bytes()
         source.unlink()
@@ -65,4 +67,4 @@ with tempfile.TemporaryDirectory(prefix="unimetry-packaging-") as temp:
     bad_meta.write_text(meta.read_text().replace("OS: Windows", "OS: OSX"))
     run([sys.executable, validator, dll, "--meta", bad_meta], success=False)
 
-print("Native packaging checks passed: seven distinct assets; missing/empty mobile libraries, reused staging, wrong PE architecture, missing ABI export and wrong importer rejected.")
+print("Native packaging checks passed: nine distinct assets; missing/empty mobile libraries, reused staging, wrong PE architecture, missing ABI export and wrong importer rejected.")

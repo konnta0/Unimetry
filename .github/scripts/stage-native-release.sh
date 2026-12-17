@@ -14,6 +14,8 @@ manifest=(
   'windows-latest unimetry_core.dll'
   'ios-arm64 libunimetry_core.a'
   'android-arm64-v8a libunimetry_core.so'
+  'android-armeabi-v7a libunimetry_core.so'
+  'android-x86_64 libunimetry_core.so'
 )
 for entry in "${manifest[@]}"; do
   platform="${entry%% *}"
