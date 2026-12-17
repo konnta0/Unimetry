@@ -1,6 +1,7 @@
 //! Minimal OTLP/HTTP JSON encoding (no protobuf dependency).
 
 use crate::logs::{parse_event_body_ref, LogRecord, FLAG_EVENT};
+use crate::metrics::OwnedAttr;
 #[cfg(test)]
 use crate::metrics::{Kind, Point};
 use crate::spans::FinishedSpan;
@@ -8,13 +9,14 @@ use crate::spans::FinishedSpan;
 /// Builds an OTLP JSON traces payload for one resource/scope batch.
 pub fn encode_traces_json(
     spans: &[FinishedSpan],
-    service_name: &str,
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
     name_of: impl Fn(u32) -> String,
 ) -> String {
     let mut out = String::with_capacity(256 + spans.len() * 192);
-    out.push_str(r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":""#);
-    push_json_string(&mut out, service_name);
-    out.push_str(r#""}}]},"scopeSpans":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"spans":["#);
+    out.push_str(r#"{"resourceSpans":[{"resource":{"attributes":["#);
+    push_resource_attributes_json(&mut out, resource_attrs, fallback_service);
+    out.push_str(r#"]},"scopeSpans":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"spans":["#);
     for (index, span) in spans.iter().enumerate() {
         if index > 0 {
             out.push(',');
@@ -47,21 +49,32 @@ pub use super::otlp_proto::MetricExportPoint;
 
 /// Both encodings share the generated request built from the same metric snapshot.
 pub fn encode_metrics_json(
-    points: &[MetricExportPoint<'_>], service_name: &str, start_unix_nanos: u64, end_unix_nanos: u64,
+    points: &[MetricExportPoint<'_>],
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
+    start_unix_nanos: u64,
+    end_unix_nanos: u64,
 ) -> String {
-    serde_json::to_string(&super::otlp_proto::metrics_request(points, service_name, start_unix_nanos, end_unix_nanos))
-        .expect("OTLP metric request contains only supported protobuf fields")
+    serde_json::to_string(&super::otlp_proto::metrics_request(
+        points,
+        resource_attrs,
+        fallback_service,
+        start_unix_nanos,
+        end_unix_nanos,
+    ))
+    .expect("OTLP metric request contains only supported protobuf fields")
 }
 
 /// Builds an OTLP JSON logs payload.
 pub fn encode_logs_json(
     records: &[(LogRecord, &[u8])],
-    service_name: &str,
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
 ) -> String {
     let mut out = String::with_capacity(256 + records.len() * 128);
-    out.push_str(r#"{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":""#);
-    push_json_string(&mut out, service_name);
-    out.push_str(r#""}}]},"scopeLogs":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"logRecords":["#);
+    out.push_str(r#"{"resourceLogs":[{"resource":{"attributes":["#);
+    push_resource_attributes_json(&mut out, resource_attrs, fallback_service);
+    out.push_str(r#"]},"scopeLogs":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"logRecords":["#);
     for (index, (record, body)) in records.iter().enumerate() {
         if index > 0 {
             out.push(',');
@@ -152,6 +165,45 @@ fn push_event_record(out: &mut String, record: &LogRecord, event: &crate::logs::
     out.push('}');
 }
 
+fn push_resource_attributes_json(out: &mut String, resource_attrs: &[OwnedAttr], fallback_service: &str) {
+    use crate::metrics::OwnedValue;
+    if resource_attrs.is_empty() {
+        out.push_str(r#"{"key":"service.name","value":{"stringValue":""#);
+        push_json_string(out, fallback_service);
+        out.push_str(r#""}}"#);
+        return;
+    }
+    for (index, attr) in resource_attrs.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(r#"{"key":""#);
+        push_json_string(out, &attr.key);
+        out.push_str(r#"","value":{"#);
+        match &attr.value {
+            OwnedValue::Str(v) => {
+                out.push_str(r#""stringValue":""#);
+                push_json_string(out, v);
+                out.push('"');
+            }
+            OwnedValue::Int(v) => {
+                out.push_str(r#""intValue":""#);
+                out.push_str(&v.to_string());
+                out.push('"');
+            }
+            OwnedValue::Double(v) => {
+                out.push_str(r#""doubleValue":"#);
+                out.push_str(&format_f64(*v));
+            }
+            OwnedValue::Bool(v) => {
+                out.push_str(r#""boolValue":"#);
+                out.push_str(if *v { "true" } else { "false" });
+            }
+        }
+        out.push_str(r#"}}"#);
+    }
+}
+
 fn severity_text(severity: u32) -> &'static str {
     match severity {
         1 => "TRACE",
@@ -234,7 +286,7 @@ mod tests {
             status: 1,
             flags: FLAG_SAMPLED,
         };
-        let json = encode_traces_json(&[span], "game", |_| "match.load".into());
+        let json = encode_traces_json(&[span], &[], "game", |_| "match.load".into());
         assert!(json.contains("\"traceId\":\"00000000000000010000000000000002\""));
         assert!(json.contains("match.load"));
         assert!(json.contains(r#""stringValue":"game""#));
@@ -257,7 +309,7 @@ mod tests {
             },
             buckets: None, attributes: &[], bounds: None,
         };
-        let metrics = encode_metrics_json(&[point], "game", 1, 2);
+        let metrics = encode_metrics_json(&[point], &[], "game", 1, 2);
         assert!(metrics.contains("\"name\":\"hits\""));
         assert!(metrics.contains("resourceMetrics"));
 
@@ -270,7 +322,7 @@ mod tests {
             ..LogRecord::default()
         };
         let body = b"hello";
-        let logs = encode_logs_json(&[(record, body.as_slice())], "game");
+        let logs = encode_logs_json(&[(record, body.as_slice())], &[], "game");
         assert!(logs.contains("hello"));
         assert!(logs.contains("resourceLogs"));
     }
@@ -300,7 +352,7 @@ mod tests {
         let mut body = [0u8; 256];
         let got = logs.pop(&mut body).unwrap();
         let length = (got.body_len as usize).min(body.len());
-        let json = encode_logs_json(&[(got, &body[..length])], "game");
+        let json = encode_logs_json(&[(got, &body[..length])], &[], "game");
         assert!(json.contains(r#""eventName":"quest.clear""#));
         assert!(json.contains(r#""timeUnixNano":"10""#));
         assert!(json.contains(r#""observedTimeUnixNano":"50""#));

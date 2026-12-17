@@ -159,6 +159,11 @@ namespace Unimetry.Internal
         public void SetResourceAttribute(string key, string value)
         {
             resourceState.Set(key, value);
+            if (!NativeCoreHost.TrySetResourceAttributes(resourceState.Capture(), out var reason) &&
+                !string.IsNullOrEmpty(reason))
+            {
+                Debug.LogWarning("[Unimetry] Native resource attributes not updated: " + reason);
+            }
         }
 
         public void Dispose()

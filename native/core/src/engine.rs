@@ -4,12 +4,13 @@
 //! `ffi.rs` talks to one process-wide engine managed by `lib.rs`.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
 
 use crate::baggage::Baggage;
 use crate::clock::Clock;
 use crate::ids;
 use crate::logs::{LogConfig, LogRecord, Logs};
-use crate::metrics::{Attr, CollectInfo, Kind, Metrics, MetricsConfig};
+use crate::metrics::{Attr, CollectInfo, Kind, Metrics, MetricsConfig, OwnedAttr};
 use crate::sampler::{ParentFlags, Sampler};
 use crate::shard::shard_of_current_thread;
 use crate::spans::{
@@ -136,6 +137,9 @@ pub struct Stats {
     pub metric_drops: u64,
 }
 
+/// Upper bound for OTLP resource attributes held on the engine (export path only).
+pub const MAX_RESOURCE_ATTRIBUTES: usize = 32;
+
 pub struct Engine {
     config: Config,
     shard_mask: u32,
@@ -147,6 +151,8 @@ pub struct Engine {
     spans: Spans,
     logs: Logs,
     baggage: Baggage,
+    /// Copied resource attributes for OTLP encode. Updated via `unimetry_resource_set`.
+    resource: Mutex<Vec<OwnedAttr>>,
 }
 
 impl Engine {
@@ -166,6 +172,7 @@ impl Engine {
             baggage: Baggage::new(),
             sampler: Sampler::new(),
             clock,
+            resource: Mutex::new(Vec::new()),
         })
     }
 
@@ -180,12 +187,33 @@ impl Engine {
         self.spans.reset();
         self.logs.reset();
         self.baggage.clear();
+        if let Ok(mut resource) = self.resource.lock() {
+            resource.clear();
+        }
         let _ = self.sampler.set(crate::sampler::ALWAYS_ON, 0.0);
         // Epochs run 1..=254. The top byte of a handle is the epoch and 0xFF is reserved for
         // `NON_RECORDING`.
         let next = self.epoch.load(Ordering::Relaxed) % 254 + 1;
         self.epoch.store(next, Ordering::Release);
         self.running.store(true, Ordering::Release);
+    }
+
+    /// Replaces the OTLP resource attribute set used by the export worker.
+    pub fn set_resource_attributes(&self, attributes: Vec<OwnedAttr>) -> Result<(), i32> {
+        if attributes.len() > MAX_RESOURCE_ATTRIBUTES {
+            return Err(ERR_ARGUMENT);
+        }
+        let mut guard = self.resource.lock().map_err(|_| ERR_STATE)?;
+        *guard = attributes;
+        Ok(())
+    }
+
+    /// Snapshot of resource attributes for one encode batch.
+    pub fn resource_attributes(&self) -> Vec<OwnedAttr> {
+        self.resource
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     pub fn stop(&self) {

@@ -5,7 +5,7 @@ namespace Unimetry
     {
         /// <summary>OTLP JSON, the default for existing integrations and settings assets.</summary>
         HttpJson = 0,
-        /// <summary>OTLP binary Protobuf. Requires native core ABI 8.</summary>
+        /// <summary>OTLP binary Protobuf. Requires native core ABI 9.</summary>
         HttpProtobuf = 1,
     }
 }

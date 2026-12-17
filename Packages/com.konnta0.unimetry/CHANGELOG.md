@@ -8,6 +8,7 @@ Notable changes to Unimetry are documented in this file.
 
 - Android `unimetry_core` plugins for `armeabi-v7a` and `x86_64` (alongside `arm64-v8a`), matching the crash helper ABIs so those players are not forced into NoOp.
 - Optional OTLP/HTTP Protobuf (`UnimetryOptions.Protocol` / `OtlpProtocol.HttpProtobuf`, default remains JSON). Native Core ABI 8 adds `unimetry_otlp_json_to_protobuf` / response validation; managed and native export paths set `application/x-protobuf` when selected.
+- Native Core ABI 9: `unimetry_resource_set` copies managed resource attributes (including `deployment.environment`) onto the engine for OTLP encode. `UnimetryClient.Initialize` and `SetResourceAttribute` push the snapshot after init.
 
 ### Changed
 

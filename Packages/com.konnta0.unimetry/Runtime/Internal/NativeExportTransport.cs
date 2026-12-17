@@ -63,7 +63,8 @@ namespace Unimetry.Internal
 
             if (options.Protocol == OtlpProtocol.HttpProtobuf && NativeCoreFfi.unimetry_abi_version() != NativeCoreFfi.RequiredAbiVersion)
             {
-                reason = "OTLP Protobuf requires native core ABI 8 or newer; update all native plugins.";
+                reason = "OTLP Protobuf requires native core ABI " + NativeCoreFfi.RequiredAbiVersion +
+                    "; update all native plugins.";
                 return false;
             }
 

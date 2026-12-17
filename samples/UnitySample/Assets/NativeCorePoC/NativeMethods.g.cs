@@ -41,6 +41,13 @@ namespace Unimetry.NativeCore
         [DllImport(__DllName, EntryPoint = "unimetry_shutdown", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_shutdown();
 
+        /// <summary>
+        ///  Replaces the OTLP resource attributes held on the engine (copied; pointers are not retained).
+        ///  `attribute_count` may be 0 to clear. Max [`MAX_RESOURCE_ATTRIBUTES`].
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_resource_set", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_resource_set(AttrRaw* attributes, int attribute_count);
+
         [DllImport(__DllName, EntryPoint = "unimetry_generation", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint unimetry_generation();
 

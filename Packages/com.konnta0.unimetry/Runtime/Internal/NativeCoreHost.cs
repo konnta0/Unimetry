@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using UnityEngine;
 
 namespace Unimetry.Internal
@@ -7,7 +8,7 @@ namespace Unimetry.Internal
     /// Soft probe and lifecycle helpers for the optional native core (Phase 6).
     /// P/Invoke failures (missing library or entry point) are treated as "unavailable", never as a crash.
     /// </summary>
-    internal static class NativeCoreHost
+    internal static unsafe class NativeCoreHost
     {
         private static readonly object Gate = new object();
         private static bool probed;
@@ -131,6 +132,120 @@ namespace Unimetry.Internal
                 {
                     initialized = false;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Copies the managed resource snapshot into Native Core for OTLP encode.
+        /// No-ops when the core is not initialized. Truncates to
+        /// <see cref="NativeCoreFfi.MaxResourceAttributes"/>.
+        /// </summary>
+        internal static bool TrySetResourceAttributes(ResourceSnapshot snapshot, out string reason)
+        {
+            lock (Gate)
+            {
+                if (!initialized)
+                {
+                    reason = "native core not initialized";
+                    return false;
+                }
+
+                try
+                {
+                    PushResourceAttributes(snapshot);
+                    reason = "ok";
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    reason = exception.GetType().Name + ": " + exception.Message;
+                    return false;
+                }
+            }
+        }
+
+        private static void PushResourceAttributes(ResourceSnapshot snapshot)
+        {
+            var attributes = snapshot?.Attributes;
+            var count = attributes == null ? 0 : attributes.Length;
+            if (count > NativeCoreFfi.MaxResourceAttributes)
+            {
+                Debug.LogWarning(
+                    "[Unimetry] Resource attribute count " + count +
+                    " exceeds native max " + NativeCoreFfi.MaxResourceAttributes + "; truncating.");
+                count = NativeCoreFfi.MaxResourceAttributes;
+            }
+
+            if (count == 0)
+            {
+                var emptyCode = NativeCoreFfi.unimetry_resource_set(null, 0);
+                if (emptyCode != NativeCoreFfi.Ok)
+                {
+                    throw new InvalidOperationException("unimetry_resource_set returned " + emptyCode);
+                }
+
+                return;
+            }
+
+            var encoding = Encoding.UTF8;
+            var needed = 0;
+            for (var index = 0; index < count; index++)
+            {
+                var item = attributes[index];
+                if (item == null || string.IsNullOrEmpty(item.Key))
+                {
+                    continue;
+                }
+
+                needed += encoding.GetMaxByteCount(item.Key.Length);
+                needed += encoding.GetMaxByteCount(item.Value == null ? 0 : item.Value.Length);
+            }
+
+            var heap = needed == 0 ? Array.Empty<byte>() : new byte[needed];
+            var attrs = stackalloc NativeCoreFfi.AttrRaw[count == 0 ? 1 : count];
+            fixed (byte* basePointer = heap)
+            {
+                var used = 0;
+                var valid = 0;
+                for (var index = 0; index < count; index++)
+                {
+                    var item = attributes[index];
+                    if (item == null || string.IsNullOrEmpty(item.Key))
+                    {
+                        continue;
+                    }
+
+                    var raw = new NativeCoreFfi.AttrRaw
+                    {
+                        Kind = 0,
+                        Key = basePointer + used,
+                    };
+                    raw.KeyLen = (uint)EncodeUtf8(encoding, item.Key, basePointer + used);
+                    used += (int)raw.KeyLen;
+                    raw.Text = basePointer + used;
+                    raw.TextLen = (uint)EncodeUtf8(encoding, item.Value, basePointer + used);
+                    used += (int)raw.TextLen;
+                    attrs[valid++] = raw;
+                }
+
+                var code = NativeCoreFfi.unimetry_resource_set(valid == 0 ? null : attrs, valid);
+                if (code != NativeCoreFfi.Ok)
+                {
+                    throw new InvalidOperationException("unimetry_resource_set returned " + code);
+                }
+            }
+        }
+
+        private static int EncodeUtf8(Encoding encoding, string text, byte* destination)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return 0;
+            }
+
+            fixed (char* source = text)
+            {
+                return encoding.GetBytes(source, text.Length, destination, encoding.GetMaxByteCount(text.Length));
             }
         }
 

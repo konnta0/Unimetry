@@ -7,13 +7,13 @@
 //!   and never stored. Lengths are bounded before a slice is formed.
 //! * Structs are `#[repr(C)]` and contain only integers, floats and pointers.
 
-use crate::engine::{Config, Engine};
+use crate::engine::{Config, Engine, MAX_RESOURCE_ATTRIBUTES};
 use crate::logs::LogRecord;
-use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
+use crate::metrics::{Attr, AttrValue, Kind, OwnedAttr, OwnedValue, MAX_RAW_ATTRIBUTES};
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 8;
+pub const ABI_VERSION: u32 = 9;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -191,6 +191,35 @@ pub extern "C" fn unimetry_shutdown() -> i32 {
     code(guard(|| {
         crate::export::stop_process_exporter();
         crate::shutdown().map(|_| ())
+    }))
+}
+
+/// Replaces the OTLP resource attributes held on the engine (copied; pointers are not retained).
+/// `attribute_count` may be 0 to clear. Max [`MAX_RESOURCE_ATTRIBUTES`].
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_resource_set(
+    attributes: *const AttrRaw,
+    attribute_count: i32,
+) -> i32 {
+    code(run(|engine| {
+        if attribute_count < 0 || attribute_count as usize > MAX_RESOURCE_ATTRIBUTES {
+            return Err(ERR_ARGUMENT);
+        }
+        let mut storage = [EMPTY; MAX_RAW_ATTRIBUTES];
+        let used = convert_attributes(attributes, attribute_count, &mut storage)?;
+        let owned = storage[..used]
+            .iter()
+            .map(|attr| OwnedAttr {
+                key: attr.key.to_owned(),
+                value: match attr.value {
+                    AttrValue::Str(text) => OwnedValue::Str(text.to_owned()),
+                    AttrValue::Int(number) => OwnedValue::Int(number),
+                    AttrValue::Double(number) => OwnedValue::Double(number),
+                    AttrValue::Bool(flag) => OwnedValue::Bool(flag),
+                },
+            })
+            .collect();
+        engine.set_resource_attributes(owned)
     }))
 }
 
@@ -915,6 +944,35 @@ mod tests {
             let invalid_text = AttrRaw { text: [0xffu8].as_ptr(), text_len: 1, ..good[0] };
             assert_eq!(unimetry_metric_series(instrument, &invalid_text, 1, &mut series), ERR_ARGUMENT);
             assert_eq!(unimetry_metric_record_attrs(instrument, 1.0, good.as_ptr(), 4), 0);
+        });
+    }
+
+    #[test]
+    fn resource_set_copies_and_rejects_oversize() {
+        with_core(|| unsafe {
+            let key = b"deployment.environment";
+            let value = b"staging";
+            let attr = AttrRaw {
+                key: key.as_ptr(),
+                key_len: key.len() as u32,
+                kind: 0,
+                text: value.as_ptr(),
+                text_len: value.len() as u32,
+                reserved: 0,
+                bits: 0,
+            };
+            assert_eq!(unimetry_resource_set(&attr, 1), 0);
+            let engine = crate::current().unwrap();
+            let snapshot = engine.resource_attributes();
+            assert_eq!(snapshot.len(), 1);
+            assert_eq!(snapshot[0].key, "deployment.environment");
+            assert_eq!(snapshot[0].value, OwnedValue::Str("staging".into()));
+            assert_eq!(unimetry_resource_set(std::ptr::null(), 0), 0);
+            assert!(engine.resource_attributes().is_empty());
+            assert_eq!(
+                unimetry_resource_set(std::ptr::null(), (MAX_RESOURCE_ATTRIBUTES + 1) as i32),
+                ERR_ARGUMENT
+            );
         });
     }
 

@@ -14,7 +14,8 @@ namespace Unimetry.Internal
         internal const int ErrState = -1;
         internal const int ErrArgument = -2;
         internal const int ErrTimeout = -6;
-        internal const uint RequiredAbiVersion = 8;
+        internal const uint RequiredAbiVersion = 9;
+        internal const int MaxResourceAttributes = 32;
 
         private const string DllName = "unimetry_core";
 
@@ -38,6 +39,9 @@ namespace Unimetry.Internal
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_shutdown();
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_resource_set(AttrRaw* attributes, int attributeCount);
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_metric_instrument(

@@ -30,8 +30,12 @@ pub struct MetricExportPoint<'a> {
 fn kv(key: &str, value: Value) -> KeyValue {
     KeyValue { key: key.into(), value: Some(AnyValue { value: Some(value) }), ..Default::default() }
 }
-fn resource(service: &str) -> Option<Resource> {
-    Some(Resource { attributes: vec![kv("service.name", Value::StringValue(service.into()))], ..Default::default() })
+fn resource(resource_attrs: &[OwnedAttr], fallback_service: &str) -> Option<Resource> {
+    let mut attributes = attrs(resource_attrs);
+    if attributes.is_empty() && !fallback_service.is_empty() {
+        attributes.push(kv("service.name", Value::StringValue(fallback_service.into())));
+    }
+    Some(Resource { attributes, ..Default::default() })
 }
 fn scope() -> Option<InstrumentationScope> {
     Some(InstrumentationScope { name: "unimetry.native".into(), version: "0.1.0".into(), ..Default::default() })
@@ -48,9 +52,14 @@ fn attrs(items: &[OwnedAttr]) -> Vec<KeyValue> {
     })).collect()
 }
 
-pub fn encode_traces_proto(spans: &[FinishedSpan], service: &str, name_of: impl Fn(u32) -> String) -> Vec<u8> {
+pub fn encode_traces_proto(
+    spans: &[FinishedSpan],
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
+    name_of: impl Fn(u32) -> String,
+) -> Vec<u8> {
     ExportTraceServiceRequest { resource_spans: vec![ResourceSpans {
-        resource: resource(service), scope_spans: vec![ScopeSpans {
+        resource: resource(resource_attrs, fallback_service), scope_spans: vec![ScopeSpans {
             scope: scope(), spans: spans.iter().map(|s| Span {
                 trace_id: trace_id(s.trace_high, s.trace_low), span_id: s.span_id.to_be_bytes().to_vec(),
                 parent_span_id: if s.parent_span_id == 0 { vec![] } else { s.parent_span_id.to_be_bytes().to_vec() },
@@ -64,11 +73,23 @@ pub fn encode_traces_proto(spans: &[FinishedSpan], service: &str, name_of: impl 
     }] }.encode_to_vec()
 }
 
-pub fn encode_metrics_proto(points: &[MetricExportPoint<'_>], service: &str, start: u64, end: u64) -> Vec<u8> {
-    metrics_request(points, service, start, end).encode_to_vec()
+pub fn encode_metrics_proto(
+    points: &[MetricExportPoint<'_>],
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
+    start: u64,
+    end: u64,
+) -> Vec<u8> {
+    metrics_request(points, resource_attrs, fallback_service, start, end).encode_to_vec()
 }
 
-pub fn metrics_request(points: &[MetricExportPoint<'_>], service: &str, start: u64, end: u64) -> ExportMetricsServiceRequest {
+pub fn metrics_request(
+    points: &[MetricExportPoint<'_>],
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
+    start: u64,
+    end: u64,
+) -> ExportMetricsServiceRequest {
     let mut metrics: Vec<Metric> = Vec::new();
     for item in points {
         let attributes = item.attributes;
@@ -104,12 +125,17 @@ pub fn metrics_request(points: &[MetricExportPoint<'_>], service: &str, start: u
         }
     }
     ExportMetricsServiceRequest { resource_metrics: vec![ResourceMetrics {
-        resource: resource(service), scope_metrics: vec![ScopeMetrics { scope: scope(), metrics, ..Default::default() }],
+        resource: resource(resource_attrs, fallback_service),
+        scope_metrics: vec![ScopeMetrics { scope: scope(), metrics, ..Default::default() }],
         ..Default::default()
     }] }
 }
 
-pub fn encode_logs_proto(records: &[(LogRecord, &[u8])], service: &str) -> Vec<u8> {
+pub fn encode_logs_proto(
+    records: &[(LogRecord, &[u8])],
+    resource_attrs: &[OwnedAttr],
+    fallback_service: &str,
+) -> Vec<u8> {
     let log_records = records.iter().map(|(r, body)| {
         let mut log = ProtoLog {
             time_unix_nano: r.timestamp_unix_nanos, severity_number: r.severity as i32,
@@ -140,7 +166,8 @@ pub fn encode_logs_proto(records: &[(LogRecord, &[u8])], service: &str) -> Vec<u
         log
     }).collect();
     ExportLogsServiceRequest { resource_logs: vec![ResourceLogs {
-        resource: resource(service), scope_logs: vec![ScopeLogs { scope: scope(), log_records, ..Default::default() }],
+        resource: resource(resource_attrs, fallback_service),
+        scope_logs: vec![ScopeLogs { scope: scope(), log_records, ..Default::default() }],
         ..Default::default()
     }] }.encode_to_vec()
 }
@@ -191,7 +218,7 @@ mod tests {
         let buckets = engine.metrics().buckets(point.bucket_index).unwrap();
         let (_, _, _, attributes) = engine.metrics().series_info(series).unwrap();
         let bytes = encode_metrics_proto(&[MetricExportPoint { name: "latency", unit: "ms", kind: Kind::Histogram, point, buckets: Some(&buckets), bounds: Some(&HISTOGRAM_BOUNDS), attributes: &attributes }],
-            "game", window.start_unix_nanos, window.end_unix_nanos);
+            &[], "game", window.start_unix_nanos, window.end_unix_nanos);
         let decoded = ExportMetricsServiceRequest::decode(bytes.as_slice()).unwrap();
         let metric = &decoded.resource_metrics[0].scope_metrics[0].metrics[0];
         let Some(Data::Histogram(hist)) = &metric.data else { panic!("histogram expected") };
@@ -214,23 +241,59 @@ mod tests {
         let attrs = [OwnedAttr { key: "other".into(), value: OwnedValue::Bool(true) }];
         let points = [MetricExportPoint { name: "h", unit: "1", kind: Kind::Histogram, point, buckets: Some(&buckets), bounds: Some(&HISTOGRAM_BOUNDS), attributes: &[] },
             MetricExportPoint { name: "h", unit: "1", kind: Kind::Histogram, point, buckets: Some(&buckets), bounds: Some(&HISTOGRAM_BOUNDS), attributes: &attrs }];
-        let bytes = encode_metrics_proto(&points, "game", 1, 2);
+        let bytes = encode_metrics_proto(&points, &[], "game", 1, 2);
         let request = ExportMetricsServiceRequest::decode(bytes.as_slice()).unwrap();
         let metrics = &request.resource_metrics[0].scope_metrics[0].metrics;
         assert_eq!(metrics.len(), 1);
         let Some(Data::Histogram(hist)) = &metrics[0].data else { panic!() };
         assert_eq!(hist.data_points.len(), 2);
         assert!(hist.data_points[0].sum.is_none());
-        let json = super::super::otlp_json::encode_metrics_json(&points, "game", 1, 2);
+        let json = super::super::otlp_json::encode_metrics_json(&points, &[], "game", 1, 2);
         let json_request: ExportMetricsServiceRequest = serde_json::from_str(&json).unwrap();
         assert_eq!(request, json_request, "JSON and Protobuf must carry identical series and histogram semantics");
+    }
+
+    #[test]
+    fn resource_attributes_are_emitted_on_metrics() {
+        use crate::metrics::Point;
+        let resource_attrs = [OwnedAttr {
+            key: "deployment.environment".into(),
+            value: OwnedValue::Str("staging".into()),
+        }];
+        let point = Point {
+            series: 1,
+            kind: Kind::Counter,
+            count: 1,
+            sum: 1.0,
+            min: 0.0,
+            max: 0.0,
+            bucket_index: 0,
+        };
+        let points = [MetricExportPoint {
+            name: "hits",
+            unit: "1",
+            kind: Kind::Counter,
+            point,
+            buckets: None,
+            bounds: None,
+            attributes: &[],
+        }];
+        let bytes = encode_metrics_proto(&points, &resource_attrs, "fallback", 1, 2);
+        let request = ExportMetricsServiceRequest::decode(bytes.as_slice()).unwrap();
+        let attrs = &request.resource_metrics[0].resource.as_ref().unwrap().attributes;
+        assert!(attrs.iter().any(|a| {
+            a.key == "deployment.environment"
+                && a.value.as_ref().unwrap().value == Some(Value::StringValue("staging".into()))
+        }));
+        assert!(!attrs.iter().any(|a| a.key == "service.name" && a.value.as_ref().unwrap().value == Some(Value::StringValue("fallback".into()))),
+            "fallback service.name is only used when resource attrs are empty");
     }
 
     #[test]
     fn traces_have_byte_ids_parent_timestamps_status_and_sampled_flags() {
         let span = FinishedSpan { trace_high: 1, trace_low: 2, span_id: 3, parent_span_id: 4,
             start_unix_nanos: 10, end_unix_nanos: 20, name_id: 1, baggage_id: 0, status: 2, flags: FLAG_SAMPLED };
-        let bytes = encode_traces_proto(&[span], "game", |_| "test.span".into());
+        let bytes = encode_traces_proto(&[span], &[], "game", |_| "test.span".into());
         let request = ExportTraceServiceRequest::decode(bytes.as_slice()).unwrap();
         let span = &request.resource_spans[0].scope_spans[0].spans[0];
         assert_eq!(span.trace_id, trace_id(1, 2));

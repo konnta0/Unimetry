@@ -469,10 +469,16 @@ fn drain_traces(
         if n == 0 {
             break;
         }
+        let resource = engine.resource_attributes();
         let payload = if config.protobuf {
-            encode_traces_proto(&batch[..n], &config.service_name, |id| engine.spans().name(id).unwrap_or_else(|| format!("span#{id}")))
+            encode_traces_proto(
+                &batch[..n],
+                &resource,
+                &config.service_name,
+                |id| engine.spans().name(id).unwrap_or_else(|| format!("span#{id}")),
+            )
         } else {
-            encode_traces_json(&batch[..n], &config.service_name, |id| format!("span#{id}")).into_bytes()
+            encode_traces_json(&batch[..n], &resource, &config.service_name, |id| format!("span#{id}")).into_bytes()
         };
         dispatch(
             if config.protobuf { ExportSignal::TracesProtobuf } else { ExportSignal::Traces },
@@ -516,8 +522,12 @@ fn drain_logs(
         .iter()
         .map(|(record, bytes)| (*record, bytes.as_slice()))
         .collect();
-    let payload = if config.protobuf { encode_logs_proto(&refs, &config.service_name) }
-        else { encode_logs_json(&refs, &config.service_name).into_bytes() };
+    let resource = engine.resource_attributes();
+    let payload = if config.protobuf {
+        encode_logs_proto(&refs, &resource, &config.service_name)
+    } else {
+        encode_logs_json(&refs, &resource, &config.service_name).into_bytes()
+    };
     let count = batch.len() as u64;
     dispatch(
         if config.protobuf { ExportSignal::LogsProtobuf } else { ExportSignal::Logs },
@@ -586,14 +596,25 @@ fn drain_metrics(
             attributes,
         })
         .collect();
-    let payload = if config.protobuf { encode_metrics_proto(
-        &export_points, &config.service_name, info.start_unix_nanos, info.end_unix_nanos,
-    ) } else { encode_metrics_json(
-        &export_points,
-        &config.service_name,
-        info.start_unix_nanos,
-        info.end_unix_nanos,
-    ).into_bytes() };
+    let resource = engine.resource_attributes();
+    let payload = if config.protobuf {
+        encode_metrics_proto(
+            &export_points,
+            &resource,
+            &config.service_name,
+            info.start_unix_nanos,
+            info.end_unix_nanos,
+        )
+    } else {
+        encode_metrics_json(
+            &export_points,
+            &resource,
+            &config.service_name,
+            info.start_unix_nanos,
+            info.end_unix_nanos,
+        )
+        .into_bytes()
+    };
     let count = export_points.len() as u64;
     dispatch(
         if config.protobuf { ExportSignal::MetricsProtobuf } else { ExportSignal::Metrics },

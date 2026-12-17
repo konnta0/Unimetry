@@ -107,6 +107,15 @@ namespace Unimetry
                 return;
             }
 
+            if (!Internal.NativeCoreHost.TrySetResourceAttributes(
+                    Internal.ResourceSnapshot.FromOptions(options),
+                    out var resourceReason))
+            {
+                UnityEngine.Debug.LogWarning(
+                    "[Unimetry] Native resource attributes not applied (" + resourceReason +
+                    "); OTLP may omit deployment.environment and related fields.");
+            }
+
             if (!Internal.NativeExportTransport.TryStart(options, out var exportReason))
             {
                 Internal.NativeCoreHost.Shutdown();
