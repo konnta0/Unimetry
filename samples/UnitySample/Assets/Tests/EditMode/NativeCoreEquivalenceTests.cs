@@ -179,25 +179,44 @@ namespace Unimetry.Tests
         // ---- spans -----------------------------------------------------------------------
 
         [Test]
-        public void Spans_MatchTheManagedTraceContext([Values(0, 1, 5, 8, 12)] int baggageCount)
+        public void Spans_ShippingTraceContextMatchesNativeTraceContext([Values(0, 1, 5, 8, 12)] int baggageCount)
         {
             Assert.AreEqual(0, NativeTelemetry.Init());
-            var managed = new List<PendingExport>();
-            TraceContext.SetSpanRecorder(managed.Add);
+            TraceContext.Configure();
             for (var index = 0; index < baggageCount; index++)
             {
                 var key = "key" + index;
                 var value = "va=l\nue" + index;
                 TraceContext.SetBaggage(key, value);
+            }
+
+            var shippingNames = new Dictionary<uint, string>();
+            RunScenario(
+                name =>
+                {
+                    var span = TraceContext.Start(name);
+                    shippingNames[NativeTraceContext.NameId(name)] = name;
+                    return span;
+                },
+                span => span.Dispose());
+
+            var shipping = new List<NativeFinishedSpan>();
+            while (NativeTelemetry.PopSpan(out var item) == 1)
+            {
+                shipping.Add(item);
+            }
+
+            var expected = ShapeOf(shipping, shippingNames);
+
+            TraceContext.Clear();
+            for (var index = 0; index < baggageCount; index++)
+            {
+                var key = "key" + index;
+                var value = "va=l\nue" + index;
                 Assert.AreEqual(0, NativeTelemetry.SetBaggage(key, value));
             }
 
-            RunScenario(
-                name => TraceContext.Start(name),
-                span => span.Dispose());
             var nativeNames = new Dictionary<uint, string>();
-            var expected = ShapeOf(managed);
-
             RunScenario(
                 name =>
                 {
@@ -897,33 +916,6 @@ namespace Unimetry.Tests
             end(a);
             var f = start("F");
             end(f);
-        }
-
-        private static string ShapeOf(List<PendingExport> exports)
-        {
-            var builder = new StringBuilder();
-            var traces = new Dictionary<string, int>();
-            var spans = new Dictionary<string, string>();
-            foreach (var export in exports)
-            {
-                spans[export.SpanId] = export.SpanName;
-            }
-
-            foreach (var export in exports)
-            {
-                var parent = string.IsNullOrEmpty(export.ParentSpanId) ? "root" : spans[export.ParentSpanId];
-                if (!traces.TryGetValue(export.TraceId, out var group))
-                {
-                    group = traces.Count;
-                    traces[export.TraceId] = group;
-                }
-
-                builder.Append(export.SpanName).Append('<').Append(parent).Append(" t").Append(group)
-                    .Append(" s").Append(export.SpanStatusCode)
-                    .Append(" b[").Append(export.Baggage).Append("]\n");
-            }
-
-            return builder.ToString();
         }
 
         private static string ShapeOf(List<NativeFinishedSpan> spans, Dictionary<uint, string> names)

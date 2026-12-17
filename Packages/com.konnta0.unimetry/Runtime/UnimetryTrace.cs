@@ -10,8 +10,9 @@ namespace Unimetry
     public static class UnimetryTrace
     {
         /// <summary>
-        /// Starts a gameplay span. Completing the returned object exports it.
-        /// When Unimetry is not initialized the span is local and is not exported.
+        /// Starts a gameplay span. Completing the returned object exports it through Native Core
+        /// when Unimetry is initialized. Before initialization the span is local-only (not exported);
+        /// a later child started after initialization does not parent to that local span.
         /// </summary>
         /// <param name="name">Span name, for example <c>match.load</c>.</param>
         /// <returns>A span that ends when disposed.</returns>
@@ -78,8 +79,7 @@ namespace Unimetry
             string parentSpanId,
             long startUnixNano,
             ResourceSnapshot resource = null,
-            ulong nativeHandle = 0,
-            bool usesNative = false)
+            ulong nativeHandle = 0)
         {
             Name = name ?? string.Empty;
             TraceId = traceId ?? string.Empty;
@@ -88,14 +88,11 @@ namespace Unimetry
             this.startUnixNano = startUnixNano;
             Resource = resource;
             NativeHandle = nativeHandle;
-            UsesNative = usesNative;
         }
 
         internal static UnimetrySpan Inactive { get; } = new UnimetrySpan(string.Empty, string.Empty, string.Empty, string.Empty, 0);
 
         internal ulong NativeHandle { get; }
-
-        internal bool UsesNative { get; }
 
         /// <summary>Span name.</summary>
         public string Name { get; }

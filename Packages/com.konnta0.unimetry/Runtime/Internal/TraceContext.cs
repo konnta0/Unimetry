@@ -14,41 +14,26 @@ namespace Unimetry.Internal
         private static readonly AsyncLocal<Frame> Slot = new AsyncLocal<Frame>();
         private static readonly object BaggageGate = new object();
         private static readonly List<KeyValuePair<string, string>> BaggageItems = new List<KeyValuePair<string, string>>(MaxBaggage);
-        private static Action<PendingExport> spanRecorder;
         private static Func<ResourceSnapshot> resourceProvider;
-        private static volatile bool useNative;
-
-        public static void SetSpanRecorder(Action<PendingExport> recorder, Func<ResourceSnapshot> provider = null)
-        {
-            useNative = false;
-            spanRecorder = recorder;
-            resourceProvider = provider;
-        }
+        private static volatile bool recording;
 
         /// <summary>
-        /// Records finished spans through the native core.
+        /// Enables Native Core span export. Call after the native host is initialized.
         /// </summary>
         public static void Configure(Func<ResourceSnapshot> provider = null)
         {
-            spanRecorder = null;
             resourceProvider = provider;
-            useNative = true;
+            recording = true;
             NativeRecordBridge.Activate();
         }
-
-        /// <summary>
-        /// Obsolete alias for <see cref="Configure"/>.
-        /// </summary>
-        public static void ConfigureNative(Func<ResourceSnapshot> provider = null) => Configure(provider);
 
         public static void Clear()
         {
             Slot.Value = null;
-            spanRecorder = null;
             resourceProvider = null;
             lock (BaggageGate)
             {
-                if (useNative)
+                if (recording)
                 {
                     for (var index = 0; index < BaggageItems.Count; index++)
                     {
@@ -59,7 +44,7 @@ namespace Unimetry.Internal
                 BaggageItems.Clear();
             }
 
-            useNative = false;
+            recording = false;
         }
 
         public static bool ExtractTraceParent(string header)
@@ -75,6 +60,7 @@ namespace Unimetry.Internal
                 SpanId = spanId,
                 ParentSpanId = string.Empty,
                 Remote = true,
+                LocalOnly = false,
                 Previous = null,
             };
             return true;
@@ -107,7 +93,7 @@ namespace Unimetry.Internal
                         BaggageItems[index] = new KeyValuePair<string, string>(key, value);
                     }
 
-                    if (useNative)
+                    if (recording)
                     {
                         PushNativeBaggage(key, value);
                     }
@@ -121,7 +107,7 @@ namespace Unimetry.Internal
                 }
 
                 BaggageItems.Add(new KeyValuePair<string, string>(key, value));
-                if (useNative)
+                if (recording)
                 {
                     PushNativeBaggage(key, value);
                 }
@@ -170,35 +156,29 @@ namespace Unimetry.Internal
                 var current = Slot.Value;
                 if (current != null)
                 {
-                    parentTrace = current.TraceId;
-                    parentSpan = current.SpanId;
-                    remote = current.Remote;
+                    // Pre-init / failed-start local frames are never exported. Linking a later
+                    // Native child to them leaves a parentSpanId with no parent record.
+                    if (current.LocalOnly && !current.Remote)
+                    {
+                        parentTrace = string.Empty;
+                        parentSpan = string.Empty;
+                        remote = false;
+                    }
+                    else
+                    {
+                        parentTrace = current.TraceId;
+                        parentSpan = current.SpanId;
+                        remote = current.Remote;
+                    }
                 }
             }
 
-            if (useNative)
+            if (recording)
             {
                 return StartNative(name, parentTrace, parentSpan, remote);
             }
 
-            var traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
-            var spanId = IdGenerator.CreateSpanId();
-            Slot.Value = new Frame
-            {
-                TraceId = traceId,
-                SpanId = spanId,
-                ParentSpanId = parentSpan ?? string.Empty,
-                Remote = false,
-                Previous = Slot.Value,
-            };
-            var startNano = EventClock.UnixNano();
-            return new UnimetrySpan(
-                name,
-                traceId,
-                spanId,
-                parentSpan ?? string.Empty,
-                startNano,
-                resourceProvider?.Invoke());
+            return StartLocal(name, parentTrace, parentSpan);
         }
 
         public static void Complete(UnimetrySpan span)
@@ -214,48 +194,31 @@ namespace Unimetry.Internal
                 Slot.Value = current.Previous;
             }
 
-            if (span.UsesNative)
-            {
-                NativeRecordBridge.EndSpan(span.NativeHandle);
-                return;
-            }
+            // Local-only spans (started before Configure, or Native start failure) are context only.
+            NativeRecordBridge.EndSpan(span.NativeHandle);
+        }
 
-            var recorder = spanRecorder;
-            if (recorder == null)
+        private static UnimetrySpan StartLocal(string name, string parentTrace, string parentSpan)
+        {
+            var traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
+            var spanId = IdGenerator.CreateSpanId();
+            Slot.Value = new Frame
             {
-                // Nobody receives the export, so do not build it.
-                return;
-            }
-
-            var endNano = EventClock.UnixNano();
-            if (endNano < span.StartUnixNano)
-            {
-                endNano = span.StartUnixNano;
-            }
-
-            var export = new PendingExport
-            {
-                Message = span.Name,
-                Severity = CapturedErrorSeverity.Error.ToString(),
-                Source = CapturedErrorSource.Manual.ToString(),
-                ExceptionType = string.Empty,
-                StackTrace = string.Empty,
-                ThreadName = string.Empty,
-                IsTerminating = false,
-                Fingerprint = string.Empty,
-                TraceId = span.TraceId,
-                SpanId = span.SpanId,
-                ParentSpanId = span.ParentSpanId,
-                CapturedAtUnixNano = endNano,
-                StartUnixNano = span.StartUnixNano,
-                IncludeSpan = true,
-                SkipLog = true,
-                SpanName = span.Name,
-                SpanStatusCode = 1,
-                Baggage = FormatBaggage(),
-                Resource = span.Resource,
+                TraceId = traceId,
+                SpanId = spanId,
+                ParentSpanId = parentSpan ?? string.Empty,
+                Remote = false,
+                LocalOnly = true,
+                Previous = Slot.Value,
             };
-            recorder(export);
+            var startNano = EventClock.UnixNano();
+            return new UnimetrySpan(
+                name,
+                traceId,
+                spanId,
+                parentSpan ?? string.Empty,
+                startNano,
+                resourceProvider?.Invoke());
         }
 
         private static UnimetrySpan StartNative(
@@ -275,12 +238,29 @@ namespace Unimetry.Internal
                     out var resolvedParent,
                     out var startNano))
             {
-                // Fall back to a local non-exported span so callers keep a valid context.
+                // Keep ambient context, but mark local-only so later children do not parent to it.
                 traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
                 spanId = IdGenerator.CreateSpanId();
                 resolvedParent = parentSpan ?? string.Empty;
                 startNano = EventClock.UnixNano();
                 handle = 0;
+                Slot.Value = new Frame
+                {
+                    TraceId = traceId,
+                    SpanId = spanId,
+                    ParentSpanId = resolvedParent ?? string.Empty,
+                    Remote = false,
+                    LocalOnly = true,
+                    Previous = Slot.Value,
+                };
+                return new UnimetrySpan(
+                    name,
+                    traceId,
+                    spanId,
+                    resolvedParent ?? string.Empty,
+                    startNano,
+                    resourceProvider?.Invoke(),
+                    handle);
             }
 
             Slot.Value = new Frame
@@ -289,6 +269,7 @@ namespace Unimetry.Internal
                 SpanId = spanId,
                 ParentSpanId = resolvedParent ?? string.Empty,
                 Remote = false,
+                LocalOnly = false,
                 Previous = Slot.Value,
             };
             return new UnimetrySpan(
@@ -298,8 +279,7 @@ namespace Unimetry.Internal
                 resolvedParent ?? string.Empty,
                 startNano,
                 resourceProvider?.Invoke(),
-                handle,
-                usesNative: true);
+                handle);
         }
 
         public static void ApplyToError(ref string traceId, ref string parentSpanId)
@@ -506,6 +486,8 @@ namespace Unimetry.Internal
             public string SpanId;
             public string ParentSpanId;
             public bool Remote;
+            /// <summary>True when this frame will never be exported (pre-Configure or Native start failure).</summary>
+            public bool LocalOnly;
             public Frame Previous;
         }
     }

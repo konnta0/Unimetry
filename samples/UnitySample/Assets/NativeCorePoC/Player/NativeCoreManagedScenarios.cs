@@ -7,30 +7,25 @@ using Unimetry.Internal;
 namespace Unimetry.NativeCore
 {
     /// <summary>
-    /// Measures the shipping managed span path on its own, with no native core involved. It exists
-    /// so a change to that path (for example, skipping the export when no recorder is installed)
-    /// is measured apart from the native core and the Phase 1 baseline is never overwritten.
-    /// Run it before and after the change, in the same environment, and compare the two summaries.
+    /// Measures the shipping TraceContext local-only path (before <c>Configure</c>), with no
+    /// Native Core export. Kept so ambient context cost stays visible apart from the Native path.
     /// </summary>
     public static class NativeCoreManagedScenarios
     {
         private const int Iterations = 20000;
         private const int Warmup = 64;
 
-        /// <summary>Runs the managed no-recorder and discarding-recorder rows.</summary>
+        /// <summary>Runs the local-only (unconfigured) span row.</summary>
         /// <returns>The report text.</returns>
         public static string Measure()
         {
             var report = new StringBuilder(4096);
             report.Append("runtime=").Append(NativeCoreBench.RuntimeName).Append('\n');
-            report.Append("scenarios=managed_span_fast_path").Append('\n');
+            report.Append("scenarios=local_only_span_fast_path").Append('\n');
             try
             {
                 TraceContext.Clear();
-                TraceContext.SetSpanRecorder(Discard);
-                Row(report, "managed_span_recorder_discard");
-                TraceContext.Clear();
-                Row(report, "managed_span_no_recorder");
+                Row(report, "local_only_span");
             }
             finally
             {
@@ -72,20 +67,16 @@ namespace Unimetry.NativeCore
             report.Append(' ').Append(key).Append('=').Append(sorted[index].ToString("F0", CultureInfo.InvariantCulture));
         }
 
-        /// <summary>One managed span with no native call, for comparison rows in other benchmarks.</summary>
+        /// <summary>One local-only span with no native call, for comparison rows in other benchmarks.</summary>
         internal static int OneManagedSpan()
         {
             return OneSpan();
         }
 
-        /// <summary>Installs a recorder that discards every export, or clears the recorder.</summary>
+        /// <summary>Clears TraceContext (local-only measurement baseline).</summary>
         internal static void UseRecorder(bool discard)
         {
             TraceContext.Clear();
-            if (discard)
-            {
-                TraceContext.SetSpanRecorder(Discard);
-            }
         }
 
         /// <summary>Clears the managed trace context.</summary>
@@ -99,10 +90,6 @@ namespace Unimetry.NativeCore
             var span = TraceContext.Start("managed.fast_path");
             TraceContext.Complete(span);
             return span.TraceId.Length;
-        }
-
-        private static void Discard(PendingExport export)
-        {
         }
     }
 }

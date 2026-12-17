@@ -72,18 +72,13 @@ namespace Unimetry.NativeCore
             return report.ToString();
         }
 
-        private static void Reset(int baggageCount, Action<PendingExport> recorder)
+        private static void Reset(int baggageCount)
         {
             TraceContext.Clear();
-            TraceContext.SetSpanRecorder(recorder);
             for (var index = 0; index < baggageCount; index++)
             {
                 TraceContext.SetBaggage("key" + index.ToString(CultureInfo.InvariantCulture), "value" + index.ToString(CultureInfo.InvariantCulture));
             }
-        }
-
-        private static void Discard(PendingExport export)
-        {
         }
 
         private static int OneSpan()
@@ -108,7 +103,7 @@ namespace Unimetry.NativeCore
 
         private static void MeasureSpanAttributes(StringBuilder report, uint spanId)
         {
-            Reset(0, Discard);
+            Reset(0);
             NativeCoreBench.AppendPhase(report, "span_attr0_csharp", SpanIterations, 32, OneSpan);
             NativeCoreBench.AppendPhase(report, "span_attr0_native", HotIterations, 32, () =>
             {
@@ -116,9 +111,9 @@ namespace Unimetry.NativeCore
                 return code + NativeCoreProbe.EndSpan(begun);
             });
 
-            Reset(5, Discard);
+            Reset(5);
             NativeCoreBench.AppendPhase(report, "span_baggage5_csharp", SpanIterations, 32, OneSpan);
-            Reset(8, Discard);
+            Reset(8);
             NativeCoreBench.AppendPhase(report, "span_baggage8_csharp", SpanIterations, 32, OneSpan);
             TraceContext.Clear();
 
@@ -160,7 +155,7 @@ namespace Unimetry.NativeCore
 
         private static void MeasureNested(StringBuilder report, uint spanId)
         {
-            Reset(0, Discard);
+            Reset(0);
             NativeCoreBench.AppendPhase(report, "span_flat_csharp", SpanIterations, 32, OneSpan);
             NativeCoreBench.AppendPhase(report, "span_nested4_csharp", NestedIterations, 8, NestedSpans, NestedDepth);
             NativeCoreBench.AppendPhase(report, "span_nested4_native", HotIterations / NestedDepth, 32, () =>
@@ -217,7 +212,7 @@ namespace Unimetry.NativeCore
 
         private static void MeasureAsync(StringBuilder report)
         {
-            Reset(0, Discard);
+            Reset(0);
             asyncMismatches = 0;
             NativeCoreBench.AppendPhase(
                 report,
@@ -245,10 +240,8 @@ namespace Unimetry.NativeCore
 
         private static void MeasureNoRecorder(StringBuilder report)
         {
-            Reset(0, Discard);
-            NativeCoreBench.AppendPhase(report, "span_recorder_discard_csharp", SpanIterations, 32, OneSpan);
-            TraceContext.Clear();
-            NativeCoreBench.AppendPhase(report, "span_no_recorder_csharp", SpanIterations, 32, OneSpan);
+            Reset(0);
+            NativeCoreBench.AppendPhase(report, "span_local_only_csharp", SpanIterations, 32, OneSpan);
             NativeCoreBench.AppendPhase(report, "span_public_api_uninitialized_csharp", SpanIterations, 32, () =>
             {
                 using (var span = UnimetryTrace.Start("match.load"))
@@ -301,7 +294,7 @@ namespace Unimetry.NativeCore
 
         private static void MeasureThreads(StringBuilder report, uint counterId, uint spanId)
         {
-            Reset(0, Discard);
+            Reset(0);
             var shared = new MetricBuffer(1);
             shared.AddCounter("scenario.shared", 1d, "{op}");
             for (var threads = 1; threads <= ThreadCount; threads *= ThreadCount)
@@ -351,43 +344,45 @@ namespace Unimetry.NativeCore
             }
         }
 
-        private static readonly List<PendingExport> CapturedBatch = new List<PendingExport>(BatchSize);
-
-        private static void Capture(PendingExport export)
-        {
-            if (CapturedBatch.Count < BatchSize)
-            {
-                CapturedBatch.Add(export);
-            }
-        }
-
         private static void MeasureBatchExport(StringBuilder report)
         {
-            CapturedBatch.Clear();
-            Reset(5, Capture);
+            var batch = new List<PendingExport>(BatchSize);
             for (var index = 0; index < BatchSize; index++)
             {
-                OneSpan();
+                batch.Add(new PendingExport
+                {
+                    SpanName = "match.load",
+                    TraceId = "0123456789abcdef0123456789abcdef",
+                    SpanId = (index + 1).ToString("x16"),
+                    ParentSpanId = string.Empty,
+                    StartUnixNano = 1,
+                    CapturedAtUnixNano = 2,
+                    IncludeSpan = true,
+                    SkipLog = true,
+                    SpanStatusCode = 1,
+                    Baggage = "user.id=1",
+                    Message = "match.load",
+                    Severity = "Error",
+                    Source = "Manual",
+                });
             }
 
-            TraceContext.Clear();
             var options = new UnimetryOptions { Endpoint = "http://localhost:4318" };
-            var length = OtlpJsonWriter.BuildTracesPayload(CapturedBatch, options).Length;
+            var length = OtlpJsonWriter.BuildTracesPayload(batch, options).Length;
             NativeCoreBench.AppendPhase(
                 report,
                 "export_traces32_csharp",
                 BatchIterations,
                 8,
-                () => OtlpJsonWriter.BuildTracesPayload(CapturedBatch, options).Length,
+                () => OtlpJsonWriter.BuildTracesPayload(batch, options).Length,
                 BatchSize);
             report.Append("export_traces32_payload_chars=").Append(length.ToString(CultureInfo.InvariantCulture)).Append('\n');
             report.Append("export_traces32_scope=in-memory OTLP JSON build only; no socket, no disk queue").Append('\n');
-            CapturedBatch.Clear();
         }
 
         private static void MeasureFrames(StringBuilder report, uint spanId)
         {
-            Reset(0, Discard);
+            Reset(0);
             AppendFrames(report, "frames_csharp_span", () =>
             {
                 var sink = 0;

@@ -625,9 +625,8 @@ namespace Unimetry.Tests
                 : null;
             EventPipeline.Configure(
                 options.LogWriter,
-                captureEvents,
-                useNativeCore: UnimetryClient.IsTelemetryActive,
-                mirror: mirror);
+                captureEvents && UnimetryClient.IsTelemetryActive,
+                mirror);
         }
 
         private static EventRecord[] Copy()

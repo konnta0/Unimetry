@@ -272,13 +272,9 @@ namespace Unimetry.NativeCore
                 }, NestedDepth);
             });
 
-            // Managed baseline: the shipping TraceContext with a recorder that drops the export,
-            // and with no recorder at all.
+            // Local-only baseline: shipping TraceContext before Configure (no Native export).
             TraceContext.Clear();
-            TraceContext.SetSpanRecorder(Discard);
-            NativeCoreBench.AppendPhase(report, "p2_span_csharp_recorder_discard", ManagedSpanIterations, Warmup, ManagedSpan);
-            TraceContext.Clear();
-            NativeCoreBench.AppendPhase(report, "p2_span_csharp_no_recorder", ManagedSpanIterations, Warmup, ManagedSpan);
+            NativeCoreBench.AppendPhase(report, "p2_span_csharp_local_only", ManagedSpanIterations, Warmup, ManagedSpan);
         }
 
         private static void MeasureAsync(StringBuilder report)
@@ -340,10 +336,6 @@ namespace Unimetry.NativeCore
             }
 
             return bad;
-        }
-
-        private static void Discard(PendingExport export)
-        {
         }
 
         private static int ManagedSpan()

@@ -56,7 +56,8 @@ namespace Unimetry
         public bool AllowInsecureTls { get; set; }
 
         /// <summary>
-        /// When true, captured errors are also exported as OTLP trace spans in addition to logs.
+        /// When true, captured errors and crashes are also exported as OTLP trace spans in addition
+        /// to logs. Does not gate gameplay <see cref="UnimetryTrace"/> spans.
         /// </summary>
         public bool ExportErrorSpans { get; set; } = true;
 

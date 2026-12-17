@@ -4,23 +4,23 @@ namespace Unimetry.Internal
     {
         private static volatile UnimetryLogWriter writer;
         private static volatile EventBuffer mirrorBuffer;
-        private static volatile bool useNative;
+        private static volatile bool captureEvents;
 
         /// <summary>
-        /// Configures event capture. Live export uses Native when <paramref name="useNativeCore"/> is true.
-        /// <paramref name="mirror"/> is an optional in-process buffer for EditMode assertions / diagnostics.
+        /// Configures event capture. Live export uses Native Core when <paramref name="captureEvents"/>
+        /// is true (no-ops when the bridge is inactive). <paramref name="mirror"/> is an optional
+        /// in-process buffer for EditMode assertions / diagnostics.
         /// </summary>
         public static void Configure(
             UnimetryLogWriter nextWriter,
             bool captureEvents,
-            bool useNativeCore = true,
             EventBuffer mirror = null)
         {
             writer = nextWriter;
             mirrorBuffer = mirror;
-            useNative = captureEvents && useNativeCore;
-            UnimetryEvent.EventEnabled = captureEvents && (useNativeCore || mirror != null) ? 1 : 0;
-            if (useNative)
+            EventPipeline.captureEvents = captureEvents;
+            UnimetryEvent.EventEnabled = captureEvents || mirror != null ? 1 : 0;
+            if (captureEvents)
             {
                 NativeRecordBridge.Activate();
             }
@@ -28,7 +28,7 @@ namespace Unimetry.Internal
 
         public static void Publish(EventHandle handle, long endUnixNano)
         {
-            if (useNative)
+            if (captureEvents)
             {
                 NativeRecordBridge.EmitEvent(handle, endUnixNano);
             }
@@ -58,7 +58,7 @@ namespace Unimetry.Internal
 
         public static void PublishPoint(string name, long unixNano, UnimetrySeverity severity)
         {
-            if (useNative)
+            if (captureEvents)
             {
                 NativeRecordBridge.EmitEventPoint(name, unixNano, severity);
             }

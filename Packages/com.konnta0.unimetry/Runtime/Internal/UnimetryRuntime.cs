@@ -62,14 +62,9 @@ namespace Unimetry.Internal
             started = true;
             EventPipeline.Configure(options.LogWriter, options.CaptureEvents);
             MetricPipeline.Configure(options.CaptureMetrics);
-            if (options.ExportErrorSpans)
-            {
-                TraceContext.Configure(resourceState.Capture);
-            }
-            else
-            {
-                TraceContext.SetSpanRecorder(null, resourceState.Capture);
-            }
+            // Gameplay spans always use Native when the runtime is live. ExportErrorSpans only
+            // gates error/crash IncludeSpan payloads, not UnimetryTrace.
+            TraceContext.Configure(resourceState.Capture);
 
             if (options.CaptureNativeCrashes)
             {

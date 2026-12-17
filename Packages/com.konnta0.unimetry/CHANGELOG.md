@@ -4,6 +4,16 @@ Notable changes to Unimetry are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-17
+
+### Fixed
+
+- Gameplay spans that start before Native `TraceContext.Configure` no longer become missing parents: after Configure, children cut local-only parents and start a new root instead of linking to an unexported span. `Complete` no longer depends on a managed span recorder.
+
+### Changed
+
+- Removed the managed `SetSpanRecorder` / `useNative` dual path from `TraceContext`. Runtime always configures Native for `UnimetryTrace` when live; `ExportErrorSpans` only gates error/crash spans. `EventPipeline` / `MetricPipeline` no longer carry a separate UseNative flag.
+
 ## [0.14.1] - 2026-12-17
 
 ### Fixed
@@ -98,7 +108,8 @@ Notable changes to Unimetry are documented in this file.
 
 - Added `UnimetryOptions.CaptureBuiltInMetrics` and the matching `UnimetrySettings` field. It defaults to enabled; disabling it stops and omits the built-in FPS, managed memory, and startup gauges without disabling application metrics.
 
-[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/konnta0/Unimetry/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/konnta0/Unimetry/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/konnta0/Unimetry/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/konnta0/Unimetry/compare/v0.12.0...v0.13.0

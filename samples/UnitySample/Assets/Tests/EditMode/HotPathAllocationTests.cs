@@ -166,23 +166,23 @@ namespace Unimetry.Tests
         }
 
         [Test]
-        public void Span_WithoutARecorderDoesNotBuildAnExport()
+        public void Span_WithoutConfigureDoesNotTouchNative()
         {
             TraceContext.Clear();
             try
             {
                 var without = NativeCore.ManagedAllocationProbe.Measure(() => TraceContext.Start("span").Dispose(), 64);
-                var exported = 0;
-                TraceContext.SetSpanRecorder(item => exported++);
-                var with = NativeCore.ManagedAllocationProbe.Measure(() => TraceContext.Start("span").Dispose(), 64);
-                if (!without.IsAvailable || !with.IsAvailable)
+                if (!without.IsAvailable)
                 {
                     Assert.Ignore("The profiler GC.Alloc counter is unavailable.");
                 }
 
-                Assert.AreEqual(65, exported);
-                TestContext.WriteLine("span allocations without recorder=" + without.Count + " with recorder=" + with.Count);
-                Assert.Less(without.Count, with.Count, "A span nobody records must not build a PendingExport.");
+                using (var span = TraceContext.Start("local.only"))
+                {
+                    Assert.AreEqual(0UL, span.NativeHandle);
+                }
+
+                TestContext.WriteLine("span allocations without Configure=" + without.Count);
             }
             finally
             {
