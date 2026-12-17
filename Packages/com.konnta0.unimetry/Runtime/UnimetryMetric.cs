@@ -28,22 +28,22 @@ namespace Unimetry
         /// allocate in managed code or Rust (export and initialization are excluded).
         /// Handles created before initialization bind on first enabled use; default handles are no-ops.
         /// </summary>
-        /// <remarks>Fixed attributes identify native series; the current native exporter omits series attributes.</remarks>
+        /// <remarks>Fixed attributes identify native series. Both OTLP encodings export them.</remarks>
         public static CounterHandle CreateCounter(string name, string unit = null, params MetricAttribute[] attributes)
             => new CounterHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 0u, attributes));
 
         /// <summary>Creates a fixed-series non-monotonic sum. Call Add with a finite signed delta.</summary>
-        /// <remarks>Fixed attributes identify native series; the current native exporter omits series attributes.</remarks>
+        /// <remarks>Fixed attributes identify native series. Both OTLP encodings export them.</remarks>
         public static UpDownCounterHandle CreateUpDownCounter(string name, string unit = null, params MetricAttribute[] attributes)
             => new UpDownCounterHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 1u, attributes));
 
         /// <summary>Creates a fixed-series gauge. Call Record with the latest finite value.</summary>
-        /// <remarks>Fixed attributes identify native series; the current native exporter omits series attributes.</remarks>
+        /// <remarks>Fixed attributes identify native series. Both OTLP encodings export them.</remarks>
         public static GaugeHandle CreateGauge(string name, string unit = null, params MetricAttribute[] attributes)
             => new GaugeHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 2u, attributes));
 
         /// <summary>Creates a fixed-series histogram using the existing explicit bucket boundaries.</summary>
-        /// <remarks>The current native exporter omits series attributes, explicit bounds, min and max.</remarks>
+        /// <remarks>Both OTLP encodings export attributes, explicit bounds, min and max.</remarks>
         public static HistogramHandle CreateHistogram(string name, string unit = null, params MetricAttribute[] attributes)
             => new HistogramHandle(Internal.NativeRecordBridge.CreateFixedSeries(name, unit, 3u, attributes));
 

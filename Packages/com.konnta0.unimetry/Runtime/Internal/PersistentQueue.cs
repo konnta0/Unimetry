@@ -57,6 +57,35 @@ namespace Unimetry.Internal
             return batch;
         }
 
+        // Export uses peek + commit so process exit/cancellation cannot remove an unsent batch.
+        internal List<PendingExport> PeekBatch(int batchSize)
+        {
+            var batch = new List<PendingExport>(batchSize);
+            lock (gate)
+            {
+                var node = items.First;
+                while (node != null && batch.Count < batchSize)
+                {
+                    batch.Add(node.Value);
+                    node = node.Next;
+                }
+            }
+            return batch;
+        }
+
+        internal void CommitBatch(IReadOnlyList<PendingExport> batch)
+        {
+            lock (gate)
+            {
+                foreach (var item in batch)
+                {
+                    // Enqueue capacity pressure may have evicted an old entry in flight.
+                    items.Remove(item);
+                }
+                if (batch.Count > 0) SaveToDiskLocked();
+            }
+        }
+
         public void RequeueFront(IReadOnlyList<PendingExport> failedItems)
         {
             if (failedItems == null || failedItems.Count == 0)
@@ -123,7 +152,7 @@ namespace Unimetry.Internal
                         items.AddLast(envelope.Items[index]);
                     }
 
-                    TrimLocked();
+                    // A lower configuration limit must not discard already durable records.
                 }
             }
             catch (Exception exception)

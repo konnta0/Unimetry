@@ -244,6 +244,19 @@ namespace Unimetry.NativeCore
         internal static extern ulong unimetry_dealloc_bytes();
 
         /// <summary>
+        ///  Converts OTLP JSON on the export path. Returns required/written byte count;
+        ///  null output with capacity zero queries the size. Signal: 0 traces, 1 metrics, 2 logs.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_otlp_json_to_protobuf", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_otlp_json_to_protobuf(uint signal, byte* json, int json_len, byte* output, int capacity);
+
+        /// <summary>
+        ///  Checks a binary Export*ServiceResponse: 0 full, 1 partial, negative malformed.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_otlp_validate_response", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_otlp_validate_response(uint signal, byte* body, int length);
+
+        /// <summary>
         ///  Starts a background exporter that drains finished spans into a null sink (encode + drop).
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_export_start_null", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

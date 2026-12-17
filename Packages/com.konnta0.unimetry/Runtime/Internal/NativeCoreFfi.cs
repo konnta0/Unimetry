@@ -14,6 +14,7 @@ namespace Unimetry.Internal
         internal const int ErrState = -1;
         internal const int ErrArgument = -2;
         internal const int ErrTimeout = -6;
+        internal const uint RequiredAbiVersion = 8;
 
         private const string DllName = "unimetry_core";
 
@@ -25,6 +26,12 @@ namespace Unimetry.Internal
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern uint unimetry_abi_version();
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_otlp_json_to_protobuf(uint signal, byte* json, int jsonLen, byte* output, int capacity);
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_otlp_validate_response(uint signal, byte* body, int length);
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_init();

@@ -1,6 +1,7 @@
 //! Minimal OTLP/HTTP JSON encoding (no protobuf dependency).
 
 use crate::logs::{parse_event_body_ref, LogRecord, FLAG_EVENT};
+#[cfg(test)]
 use crate::metrics::{Kind, Point};
 use crate::spans::FinishedSpan;
 
@@ -42,88 +43,14 @@ pub fn encode_traces_json(
     out
 }
 
-/// One metric data point plus its instrument identity for OTLP JSON.
-pub struct MetricExportPoint<'a> {
-    pub name: &'a str,
-    pub unit: &'a str,
-    pub kind: Kind,
-    pub point: Point,
-    pub buckets: Option<&'a [u64]>,
-}
+pub use super::otlp_proto::MetricExportPoint;
 
-/// Builds an OTLP JSON metrics payload.
+/// Both encodings share the generated request built from the same metric snapshot.
 pub fn encode_metrics_json(
-    points: &[MetricExportPoint<'_>],
-    service_name: &str,
-    start_unix_nanos: u64,
-    end_unix_nanos: u64,
+    points: &[MetricExportPoint<'_>], service_name: &str, start_unix_nanos: u64, end_unix_nanos: u64,
 ) -> String {
-    let mut out = String::with_capacity(256 + points.len() * 160);
-    out.push_str(r#"{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":""#);
-    push_json_string(&mut out, service_name);
-    out.push_str(r#""}}]},"scopeMetrics":[{"scope":{"name":"unimetry.native","version":"0.1.0"},"metrics":["#);
-    for (index, item) in points.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        out.push_str(r#"{"name":""#);
-        push_json_string(&mut out, item.name);
-        out.push_str(r#"","unit":""#);
-        push_json_string(&mut out, item.unit);
-        out.push('"');
-        match item.kind {
-            Kind::Counter | Kind::UpDownCounter => {
-                let temporary = if item.kind == Kind::Counter {
-                    "true"
-                } else {
-                    "false"
-                };
-                out.push_str(r#","sum":{"aggregationTemporality":1,"isMonotonic":"#);
-                out.push_str(temporary);
-                out.push_str(r#","dataPoints":[{"asDouble":"#);
-                out.push_str(&format_f64(item.point.sum));
-                out.push_str(r#","startTimeUnixNano":""#);
-                out.push_str(&start_unix_nanos.to_string());
-                out.push_str(r#"","timeUnixNano":""#);
-                out.push_str(&end_unix_nanos.to_string());
-                out.push_str(r#""}]}"#);
-            }
-            Kind::Gauge => {
-                out.push_str(r#","gauge":{"dataPoints":[{"asDouble":"#);
-                out.push_str(&format_f64(item.point.sum));
-                out.push_str(r#","timeUnixNano":""#);
-                out.push_str(&end_unix_nanos.to_string());
-                out.push_str(r#""}]}"#);
-            }
-            Kind::Histogram => {
-                out.push_str(r#","histogram":{"aggregationTemporality":1,"dataPoints":[{"count":""#);
-                out.push_str(&item.point.count.to_string());
-                out.push_str(r#"","sum":"#);
-                out.push_str(&format_f64(item.point.sum));
-                out.push_str(r#","startTimeUnixNano":""#);
-                out.push_str(&start_unix_nanos.to_string());
-                out.push_str(r#"","timeUnixNano":""#);
-                out.push_str(&end_unix_nanos.to_string());
-                out.push('"');
-                if let Some(buckets) = item.buckets {
-                    out.push_str(r#","bucketCounts":["#);
-                    for (b, count) in buckets.iter().enumerate() {
-                        if b > 0 {
-                            out.push(',');
-                        }
-                        out.push('"');
-                        out.push_str(&count.to_string());
-                        out.push('"');
-                    }
-                    out.push(']');
-                }
-                out.push_str(r#"}]}"#);
-            }
-        }
-        out.push('}');
-    }
-    out.push_str("]}]}]}");
-    out
+    serde_json::to_string(&super::otlp_proto::metrics_request(points, service_name, start_unix_nanos, end_unix_nanos))
+        .expect("OTLP metric request contains only supported protobuf fields")
 }
 
 /// Builds an OTLP JSON logs payload.
@@ -328,7 +255,7 @@ mod tests {
                 max: 0.0,
                 bucket_index: 0,
             },
-            buckets: None,
+            buckets: None, attributes: &[], bounds: None,
         };
         let metrics = encode_metrics_json(&[point], "game", 1, 2);
         assert!(metrics.contains("\"name\":\"hits\""));

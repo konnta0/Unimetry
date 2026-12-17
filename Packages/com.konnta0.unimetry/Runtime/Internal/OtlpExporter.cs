@@ -41,7 +41,7 @@ namespace Unimetry.Internal
 #endif
             }
 
-            return SendAsync(metricsEndpoint, payload, cancellationToken);
+            return SendAsync(metricsEndpoint, payload, 1, cancellationToken);
         }
 
         public BoolTask ExportAsync(IReadOnlyList<PendingExport> items, CancellationToken cancellationToken)
@@ -76,7 +76,7 @@ namespace Unimetry.Internal
             if (logCount > 0 || eventCount > 0)
             {
                 var logsPayload = OtlpJsonWriter.BuildLogsPayload(items, events, eventCount, options);
-                var logsSent = await SendAsync(logsEndpoint, logsPayload, cancellationToken);
+                var logsSent = await SendAsync(logsEndpoint, logsPayload, 2, cancellationToken);
                 if (!logsSent)
                 {
                     return false;
@@ -102,22 +102,24 @@ namespace Unimetry.Internal
             }
 
             var tracesPayload = OtlpJsonWriter.BuildTracesPayload(items, options);
-            return await SendAsync(tracesEndpoint, tracesPayload, cancellationToken);
+            return await SendAsync(tracesEndpoint, tracesPayload, 0, cancellationToken);
         }
 
-        private async BoolTask SendAsync(string url, string payload, CancellationToken cancellationToken)
+        private async BoolTask SendAsync(string url, string payload, uint signal, CancellationToken cancellationToken)
         {
             using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST);
             var body = Encoding.UTF8.GetBytes(payload);
+            var protobuf = options.Protocol == OtlpProtocol.HttpProtobuf;
+            if (protobuf) body = OtlpProtobuf.EncodeJson(signal, body);
             request.uploadHandler = new UploadHandlerRaw(body);
             request.downloadHandler = new DownloadHandlerBuffer();
-            request.SetRequestHeader("Content-Type", "application/json");
+            request.SetRequestHeader("Content-Type", protobuf ? "application/x-protobuf" : "application/json");
 
             if (options.Headers != null)
             {
                 foreach (var header in options.Headers)
                 {
-                    if (!string.IsNullOrWhiteSpace(header.Key))
+                    if (!string.IsNullOrWhiteSpace(header.Key) && !string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
                     {
                         request.SetRequestHeader(header.Key, header.Value ?? string.Empty);
                     }
@@ -150,6 +152,12 @@ namespace Unimetry.Internal
 #else
             var succeeded = !request.isNetworkError && !request.isHttpError;
 #endif
+            if (succeeded && protobuf)
+            {
+                succeeded = request.responseCode == 200 &&
+                    string.Equals(request.GetResponseHeader("Content-Type")?.Split(';')[0].Trim(), "application/x-protobuf", StringComparison.OrdinalIgnoreCase) &&
+                    OtlpProtobuf.ValidateResponse(signal, request.downloadHandler.data) >= 0;
+            }
             if (!succeeded)
             {
                 Debug.LogWarning($"Unimetry OTLP export failed: {request.responseCode} {request.error}");

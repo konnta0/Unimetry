@@ -85,11 +85,16 @@ namespace Unimetry.NativeCore
                 Require(NativeTelemetry.StopExport(), "stop exporter");
                 string payload;
                 lock (Payloads) payload = string.Join("\n", Payloads);
-                Contains(payload, "\"name\":\"handles.export.counter\",\"unit\":\"1\",\"sum\":{\"aggregationTemporality\":1,\"isMonotonic\":true,\"dataPoints\":[{\"asDouble\":5");
-                Contains(payload, "\"name\":\"handles.export.updown\",\"unit\":\"1\",\"sum\":{\"aggregationTemporality\":1,\"isMonotonic\":false,\"dataPoints\":[{\"asDouble\":-3");
-                Contains(payload, "\"name\":\"handles.export.gauge\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"asDouble\":11");
-                Contains(payload, "\"name\":\"handles.export.hist\",\"unit\":\"ms\",\"histogram\":{\"aggregationTemporality\":1,\"dataPoints\":[{\"count\":\"2\",\"sum\":100");
-                Contains(payload, "\"bucketCounts\":[\"0\",\"0\",\"0\",\"1\",\"0\",\"1\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\"]");
+                var metrics = JsonUtility.FromJson<MetricEnvelope>(payload).resourceMetrics[0].scopeMetrics[0].metrics;
+                var exportedCounter = Find(metrics, "handles.export.counter");
+                Check(exportedCounter.unit == "1" && exportedCounter.sum.aggregationTemporality == 1 && exportedCounter.sum.isMonotonic && exportedCounter.sum.dataPoints[0].asDouble == 5, "counter export");
+                var updown = Find(metrics, "handles.export.updown");
+                Check(updown.sum.aggregationTemporality == 1 && !updown.sum.isMonotonic && updown.sum.dataPoints[0].asDouble == -3, "updown export");
+                Check(Find(metrics, "handles.export.gauge").gauge.dataPoints[0].asDouble == 11, "gauge export");
+                var histogram = Find(metrics, "handles.export.hist").histogram;
+                var point = histogram.dataPoints[0];
+                Check(histogram.aggregationTemporality == 1 && point.count == "2" && point.sum == 100 && point.min == 25 && point.max == 75, "histogram export");
+                Check(point.explicitBounds.Length == 15 && point.bucketCounts.Length == 16 && point.bucketCounts[3] == "1" && point.bucketCounts[5] == "1", "histogram bounds and buckets");
                 report.AppendLine("export=counter sum 5; updown sum -3; gauge latest 11; histogram count 2 sum 100 buckets at 25 and 75");
                 report.AppendLine("export_payload=" + payload);
                 report.AppendLine("verify_failures=0");
@@ -144,7 +149,17 @@ namespace Unimetry.NativeCore
             NativeTelemetry.Shutdown();
         }
 
-        private static void Contains(string text, string expected) => Check(text.Contains(expected), "Missing exported data: " + expected);
+        [Serializable] private sealed class MetricEnvelope { public ResourceMetrics[] resourceMetrics; }
+        [Serializable] private sealed class ResourceMetrics { public ScopeMetrics[] scopeMetrics; }
+        [Serializable] private sealed class ScopeMetrics { public ExportMetric[] metrics; }
+        [Serializable] private sealed class ExportMetric { public string name, unit; public MetricData sum, gauge, histogram; }
+        [Serializable] private sealed class MetricData { public int aggregationTemporality; public bool isMonotonic; public ExportPoint[] dataPoints; }
+        [Serializable] private sealed class ExportPoint { public double asDouble, sum, min, max; public string count; public string[] bucketCounts; public double[] explicitBounds; }
+        private static ExportMetric Find(ExportMetric[] metrics, string name)
+        {
+            foreach (var metric in metrics) if (metric.name == name) return metric;
+            throw new InvalidOperationException("Missing exported metric " + name);
+        }
         private static void Require(int code, string operation) => Check(code == 0, operation + " returned " + code);
         private static void Check(bool condition, string message)
         {

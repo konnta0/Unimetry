@@ -21,6 +21,16 @@ namespace Unimetry.NativeCore
                 }
             }
 
+            var modeIndex = Array.IndexOf(arguments, "--bench-mode");
+            if (modeIndex >= 0 && modeIndex + 1 < arguments.Length && arguments[modeIndex + 1] == "otlp-protobuf")
+            {
+                var endpointIndex = Array.IndexOf(arguments, "--otlp-endpoint");
+                if (endpointIndex < 0 || endpointIndex + 1 >= arguments.Length)
+                    throw new ArgumentException("--otlp-endpoint is required for the HTTP smoke.");
+                StartCoroutine(OtlpProtocolPlayerScenarios.Run(arguments[endpointIndex + 1], path));
+                return;
+            }
+
             try
             {
                 var text = Run();

@@ -9,7 +9,7 @@ using UnityEngine;
 namespace Unimetry.Internal
 {
     /// <summary>
-    /// Host-side OTLP/HTTP JSON transport for the native export worker.
+    /// Host-side OTLP/HTTP transport for the native export worker.
     /// The send callback runs on the export thread (not the Unity main thread).
     /// Headers and TLS policy come from <see cref="UnimetryOptions"/> configured at start.
     /// </summary>
@@ -18,6 +18,7 @@ namespace Unimetry.Internal
         private const uint FlagMetrics = 1;
         private const uint FlagLogs = 2;
         private const uint FlagDisk = 4;
+        private const uint FlagProtobuf = 8;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private unsafe delegate int ExportSend(
@@ -60,6 +61,12 @@ namespace Unimetry.Internal
                 return false;
             }
 
+            if (options.Protocol == OtlpProtocol.HttpProtobuf && NativeCoreFfi.unimetry_abi_version() != NativeCoreFfi.RequiredAbiVersion)
+            {
+                reason = "OTLP Protobuf requires native core ABI 8 or newer; update all native plugins.";
+                return false;
+            }
+
             byte[] traces;
             byte[] metrics;
             byte[] logs;
@@ -97,6 +104,7 @@ namespace Unimetry.Internal
                         string.IsNullOrEmpty(options.ServiceName) ? "unimetry" : options.ServiceName);
                     disk = Encoding.UTF8.GetBytes(diskPath);
                     flags = FlagMetrics | FlagLogs | FlagDisk;
+                    if (options.Protocol == OtlpProtocol.HttpProtobuf) flags |= FlagProtobuf;
                     if (!options.CaptureMetrics)
                     {
                         flags &= ~FlagMetrics;
@@ -329,23 +337,11 @@ namespace Unimetry.Internal
             byte* body,
             int bodyLen)
         {
-            _ = signal;
+            if (signal != 0 && signal != 1 && signal != 2 && signal != 128 && signal != 129 && signal != 130)
+                return NativeCoreFfi.ErrArgument;
             if (endpoint == null || endpointLen <= 0 || body == null || bodyLen < 0)
             {
                 return NativeCoreFfi.ErrArgument;
-            }
-
-            HttpClient activeClient;
-            KeyValuePair<string, string>[] activeHeaders;
-            lock (Gate)
-            {
-                activeClient = client;
-                activeHeaders = headers;
-            }
-
-            if (activeClient == null)
-            {
-                return NativeCoreFfi.ErrState;
             }
 
             try
@@ -357,10 +353,32 @@ namespace Unimetry.Internal
                     Marshal.Copy((IntPtr)body, payload, 0, bodyLen);
                 }
 
+                return SendRequest(signal, url, payload);
+            }
+            catch
+            {
+                return NativeCoreFfi.ErrState;
+            }
+        }
+
+        internal static int SendRequest(uint signal, string url, byte[] payload)
+        {
+            HttpClient activeClient;
+            KeyValuePair<string, string>[] activeHeaders;
+            lock (Gate)
+            {
+                activeClient = client;
+                activeHeaders = headers;
+            }
+            if (activeClient == null) return NativeCoreFfi.ErrState;
+
+            try
+            {
+
                 using (var request = new HttpRequestMessage(HttpMethod.Post, url))
                 {
                     var content = new ByteArrayContent(payload);
-                    content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                    content.Headers.ContentType = new MediaTypeHeaderValue(OtlpProtobuf.ContentType(signal));
                     request.Content = content;
                     for (var index = 0; index < activeHeaders.Length; index++)
                     {
@@ -371,6 +389,22 @@ namespace Unimetry.Internal
 
                     using (var response = activeClient.SendAsync(request).GetAwaiter().GetResult())
                     {
+                        if ((signal & OtlpProtobuf.ProtobufFlag) != 0)
+                        {
+                            var status = (int)response.StatusCode;
+                            if (status != 200)
+                            {
+                                return status == 429 || status == 502 || status == 503 || status == 504
+                                    ? NativeCoreFfi.ErrState : 1;
+                            }
+                            if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/x-protobuf", StringComparison.OrdinalIgnoreCase))
+                                return NativeCoreFfi.ErrState;
+                            var responseBody = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                            var result = OtlpProtobuf.ValidateResponse(signal, responseBody);
+                            if (result < 0) return NativeCoreFfi.ErrState;
+                            // A partial success is final: retrying duplicates accepted records.
+                            return result;
+                        }
                         if (!response.IsSuccessStatusCode)
                         {
                             return NativeCoreFfi.ErrState;

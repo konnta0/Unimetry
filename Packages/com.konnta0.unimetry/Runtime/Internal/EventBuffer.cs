@@ -16,7 +16,8 @@ namespace Unimetry.Internal
         // as long as the flusher's Update runs.
         internal static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(1);
 
-        private readonly EventRecord[] records;
+        private EventRecord[] records;
+        private readonly int capacity;
         private readonly object gate = new object();
         private readonly ResourceState resourceState;
         private readonly Func<CapturedError, CapturedError> sanitizer;
@@ -40,6 +41,7 @@ namespace Unimetry.Internal
             string storagePath = null,
             Func<long> clockTicks = null)
         {
+            this.capacity = capacity;
             this.clockTicks = clockTicks ?? System.Diagnostics.Stopwatch.GetTimestamp;
             saveIntervalTicks = (long)(SaveInterval.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
             this.resourceState = resourceState;
@@ -72,7 +74,7 @@ namespace Unimetry.Internal
         {
             lock (gate)
             {
-                if (count >= records.Length)
+                if (count >= capacity)
                 {
                     dropped++;
                     return;
@@ -389,7 +391,17 @@ namespace Unimetry.Internal
                 }
 
                 dropped = envelope.Dropped;
-                var start = Math.Max(0, envelope.Items.Length - records.Length);
+                if (envelope.Items.Length > records.Length)
+                {
+                    var previousLength = records.Length;
+                    Array.Resize(ref records, envelope.Items.Length);
+                    for (var index = previousLength; index < records.Length; index++)
+                    {
+                        records[index].Tags = new EventTag[MaxTags];
+                        records[index].CommonTags = new EventTag[EventAttributes.MaxCount];
+                    }
+                }
+                var start = 0;
                 for (var index = start; index < envelope.Items.Length; index++)
                 {
                     ref var slot = ref records[tail];

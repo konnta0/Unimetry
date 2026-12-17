@@ -116,13 +116,13 @@ namespace Unimetry.Internal
             try
             {
                 beforeFlush?.Invoke();
-                await Umq1Migrator.TryMigrateAsync(options, cancellationToken);
+                await Umq1Migrator.TryMigrateAsync(options, cancellationToken, queue);
                 await ExportMetricsAsync(cancellationToken);
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    var batch = queue.DequeueBatch(options.MaxBatchSize);
+                    var batch = queue.PeekBatch(options.MaxBatchSize);
                     var eventCount = eventBuffer == null ? 0 : eventBuffer.CopyOldest(eventBatch);
                     if (batch.Count == 0 && eventCount == 0)
                     {
@@ -136,7 +136,6 @@ namespace Unimetry.Internal
                     }
                     catch (Exception exception)
                     {
-                        queue.RequeueFront(batch);
                         if (!(exception is OperationCanceledException))
                         {
                             Debug.LogWarning("Unimetry OTLP export failed: " + exception.Message);
@@ -147,9 +146,10 @@ namespace Unimetry.Internal
 
                     if (!exported)
                     {
-                        queue.RequeueFront(batch);
                         return;
                     }
+
+                    queue.CommitBatch(batch);
 
                     if (eventCount > 0)
                     {

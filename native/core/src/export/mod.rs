@@ -5,6 +5,7 @@
 
 mod disk;
 mod otlp_json;
+pub(crate) mod otlp_proto;
 mod worker;
 
 pub use disk::DiskQueue;

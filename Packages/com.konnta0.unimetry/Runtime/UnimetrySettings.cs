@@ -31,6 +31,9 @@ namespace Unimetry
         /// <summary>OTLP/HTTP base endpoint.</summary>
         public string Endpoint = string.Empty;
 
+        /// <summary>OTLP/HTTP encoding. Defaults to JSON for existing assets.</summary>
+        public OtlpProtocol Protocol = OtlpProtocol.HttpJson;
+
         /// <summary>OpenTelemetry <c>service.name</c>.</summary>
         public string ServiceName = "unity-app";
 
@@ -88,6 +91,7 @@ namespace Unimetry
             {
                 Enabled = Enabled,
                 Endpoint = Endpoint ?? string.Empty,
+                Protocol = Protocol,
                 ServiceName = string.IsNullOrWhiteSpace(ServiceName) ? "unity-app" : ServiceName,
                 ServiceVersion = ServiceVersion ?? string.Empty,
                 DeploymentEnvironment = string.IsNullOrWhiteSpace(DeploymentEnvironment) ? "production" : DeploymentEnvironment,

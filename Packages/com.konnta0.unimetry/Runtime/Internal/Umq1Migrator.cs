@@ -24,9 +24,9 @@ namespace Unimetry.Internal
         /// Attempts to export remaining managed queue and event files. Safe to call repeatedly.
         /// </summary>
 #if UNIMETRY_UNITASK
-        internal static async UniTask TryMigrateAsync(UnimetryOptions options, CancellationToken cancellationToken)
+        internal static async UniTask TryMigrateAsync(UnimetryOptions options, CancellationToken cancellationToken, PersistentQueue pendingQueue = null)
 #else
-        internal static async Task TryMigrateAsync(UnimetryOptions options, CancellationToken cancellationToken)
+        internal static async Task TryMigrateAsync(UnimetryOptions options, CancellationToken cancellationToken, PersistentQueue pendingQueue = null)
 #endif
         {
             if (options == null || IsMigrated())
@@ -43,7 +43,7 @@ namespace Unimetry.Internal
             try
             {
                 var exporter = new OtlpExporter(options);
-                var queueDrained = await TryDrainQueueAsync(exporter, options.MaxBatchSize, cancellationToken)
+                var queueDrained = await TryDrainQueueAsync(exporter, options.MaxBatchSize, cancellationToken, pendingQueue)
 #if UNIMETRY_UNITASK
                     ;
 #else
@@ -82,18 +82,19 @@ namespace Unimetry.Internal
 #endif
             OtlpExporter exporter,
             int maxBatchSize,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            PersistentQueue pendingQueue)
         {
             if (!File.Exists(NativePersistence.ManagedQueuePath))
             {
                 return true;
             }
 
-            var queue = new PersistentQueue(Math.Max(1, maxBatchSize));
+            var queue = pendingQueue ?? new PersistentQueue(int.MaxValue);
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var batch = queue.DequeueBatch(maxBatchSize);
+                var batch = queue.PeekBatch(maxBatchSize);
                 if (batch.Count == 0)
                 {
                     break;
@@ -107,9 +108,9 @@ namespace Unimetry.Internal
 #endif
                 if (!sent)
                 {
-                    queue.RequeueFront(batch);
                     return false;
                 }
+                queue.CommitBatch(batch);
             }
 
             return queue.Count == 0;

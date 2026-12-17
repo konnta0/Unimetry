@@ -22,6 +22,8 @@ int32_t unimetry_span_start(uint32_t name_id, const void *parent, void *out);
 int32_t unimetry_span_end(uint64_t handle);
 int32_t unimetry_span_pop(void *out);
 int32_t unimetry_stats(void *out);
+int32_t unimetry_otlp_json_to_protobuf(uint32_t signal, const uint8_t *json, int32_t length, uint8_t *out, int32_t capacity);
+int32_t unimetry_otlp_validate_response(uint32_t signal, const uint8_t *body, int32_t length);
 #define LOAD() 0
 #define FN(name) name
 #else
@@ -49,6 +51,8 @@ static int32_t (*unimetry_span_start)(uint32_t, const void *, void *);
 static int32_t (*unimetry_span_end)(uint64_t);
 static int32_t (*unimetry_span_pop)(void *);
 static int32_t (*unimetry_stats)(void *);
+static int32_t (*unimetry_otlp_json_to_protobuf)(uint32_t, const uint8_t *, int32_t, uint8_t *, int32_t);
+static int32_t (*unimetry_otlp_validate_response)(uint32_t, const uint8_t *, int32_t);
 #define BIND(name) do { *(void **)&name = FIND_SYMBOL(#name); if (!name) { printf("missing symbol %s\n", #name); return 1; } } while (0)
 static int load(const char *path)
 {
@@ -58,6 +62,7 @@ static int load(const char *path)
     BIND(unimetry_metric_instrument); BIND(unimetry_metric_series); BIND(unimetry_metric_record);
     BIND(unimetry_span_register); BIND(unimetry_span_start); BIND(unimetry_span_end);
     BIND(unimetry_span_pop); BIND(unimetry_stats);
+    BIND(unimetry_otlp_json_to_protobuf); BIND(unimetry_otlp_validate_response);
     return 0;
 }
 #define LOAD() load(argc > 1 ? argv[1] : "libunimetry_core.so")
@@ -70,6 +75,12 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
     if (LOAD() != 0) { return 1; }
     CHECK(unimetry_abi_version() == EXPECT_ABI);
+    const char *json = "{\"resourceLogs\":[{}]}";
+    uint8_t protobuf[16];
+    CHECK(unimetry_otlp_json_to_protobuf(2, (const uint8_t *)json, (int32_t)strlen(json), NULL, 0) == 2);
+    CHECK(unimetry_otlp_json_to_protobuf(2, (const uint8_t *)json, (int32_t)strlen(json), protobuf, 16) == 2);
+    CHECK(protobuf[0] == 10 && protobuf[1] == 0);
+    CHECK(unimetry_otlp_validate_response(2, NULL, 0) == 0);
     CHECK(unimetry_init() >= 0);
 
     uint32_t instrument = 0, series = 0, span_name = 0;

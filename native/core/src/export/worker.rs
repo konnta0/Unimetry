@@ -13,6 +13,7 @@ use crate::export::otlp_json::{
 };
 use crate::logs::LogRecord;
 use crate::metrics::Kind;
+use super::otlp_proto::{encode_traces_proto, encode_metrics_proto, encode_logs_proto};
 use crate::spans::FinishedSpan;
 use crate::{ERR_ARGUMENT, ERR_STATE, ERR_TIMEOUT};
 
@@ -27,6 +28,9 @@ pub enum ExportSignal {
     Traces = 0,
     Metrics = 1,
     Logs = 2,
+    TracesProtobuf = 128,
+    MetricsProtobuf = 129,
+    LogsProtobuf = 130,
 }
 
 /// Where encoded batches go.
@@ -114,13 +118,15 @@ impl ExportSink for CallbackSink {
         } else if code < 0 {
             Err(code)
         } else {
-            Err(ERR_STATE)
+            // A positive callback result is a permanent OTLP rejection: do not retry.
+            Err(code)
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct ExportConfig {
+    pub protobuf: bool,
     pub traces_endpoint: String,
     pub metrics_endpoint: String,
     pub logs_endpoint: String,
@@ -139,6 +145,7 @@ pub struct ExportConfig {
 impl Default for ExportConfig {
     fn default() -> ExportConfig {
         ExportConfig {
+            protobuf: false,
             traces_endpoint: "http://127.0.0.1:4318/v1/traces".into(),
             metrics_endpoint: "http://127.0.0.1:4318/v1/metrics".into(),
             logs_endpoint: "http://127.0.0.1:4318/v1/logs".into(),
@@ -462,11 +469,15 @@ fn drain_traces(
         if n == 0 {
             break;
         }
-        let payload = encode_traces_json(&batch[..n], &config.service_name, |id| format!("span#{id}"));
+        let payload = if config.protobuf {
+            encode_traces_proto(&batch[..n], &config.service_name, |id| engine.spans().name(id).unwrap_or_else(|| format!("span#{id}")))
+        } else {
+            encode_traces_json(&batch[..n], &config.service_name, |id| format!("span#{id}")).into_bytes()
+        };
         dispatch(
-            ExportSignal::Traces,
+            if config.protobuf { ExportSignal::TracesProtobuf } else { ExportSignal::Traces },
             &config.traces_endpoint,
-            payload.into_bytes(),
+            payload,
             n as u64,
             0,
             0,
@@ -505,12 +516,13 @@ fn drain_logs(
         .iter()
         .map(|(record, bytes)| (*record, bytes.as_slice()))
         .collect();
-    let payload = encode_logs_json(&refs, &config.service_name);
+    let payload = if config.protobuf { encode_logs_proto(&refs, &config.service_name) }
+        else { encode_logs_json(&refs, &config.service_name).into_bytes() };
     let count = batch.len() as u64;
     dispatch(
-        ExportSignal::Logs,
+        if config.protobuf { ExportSignal::LogsProtobuf } else { ExportSignal::Logs },
         &config.logs_endpoint,
-        payload.into_bytes(),
+        payload,
         0,
         0,
         count,
@@ -538,11 +550,12 @@ fn drain_metrics(
     let metrics = engine.metrics();
     let mut owned_names: Vec<(String, String, Kind, Option<Vec<u64>>)> = Vec::new();
     let mut points: Vec<PointScratch> = Vec::new();
+    let mut attributes = Vec::new();
     for index in 0..info.points as usize {
         let Some(point) = metrics.point(index) else {
             continue;
         };
-        let Some((name, unit, kind, _)) = metrics.series_info(point.series) else {
+        let Some((name, unit, kind, attrs)) = metrics.series_info(point.series) else {
             continue;
         };
         let buckets = if kind == Kind::Histogram {
@@ -553,6 +566,7 @@ fn drain_metrics(
             None
         };
         owned_names.push((name, unit, kind, buckets));
+        attributes.push(attrs);
         points.push(PointScratch { point });
     }
     if points.is_empty() {
@@ -561,25 +575,30 @@ fn drain_metrics(
     let export_points: Vec<MetricExportPoint<'_>> = points
         .iter()
         .zip(owned_names.iter())
-        .map(|(scratch, (name, unit, kind, buckets))| MetricExportPoint {
+        .zip(attributes.iter())
+        .map(|((scratch, (name, unit, kind, buckets)), attributes)| MetricExportPoint {
             name,
             unit,
             kind: *kind,
             point: scratch.point,
             buckets: buckets.as_deref(),
+            bounds: if *kind == Kind::Histogram { Some(&crate::metrics::HISTOGRAM_BOUNDS) } else { None },
+            attributes,
         })
         .collect();
-    let payload = encode_metrics_json(
+    let payload = if config.protobuf { encode_metrics_proto(
+        &export_points, &config.service_name, info.start_unix_nanos, info.end_unix_nanos,
+    ) } else { encode_metrics_json(
         &export_points,
         &config.service_name,
         info.start_unix_nanos,
         info.end_unix_nanos,
-    );
+    ).into_bytes() };
     let count = export_points.len() as u64;
     dispatch(
-        ExportSignal::Metrics,
+        if config.protobuf { ExportSignal::MetricsProtobuf } else { ExportSignal::Metrics },
         &config.metrics_endpoint,
-        payload.into_bytes(),
+        payload,
         0,
         count,
         0,
@@ -606,7 +625,9 @@ fn dispatch(
     disk: &mut Option<DiskQueue>,
     wake: &Shared,
 ) {
-    if send_with_retry(signal, endpoint, sink, &body, config, wake) {
+    let outcome = send_with_retry(signal, endpoint, sink, &body, config, wake);
+    if outcome == SendOutcome::Rejected { return; }
+    if outcome == SendOutcome::Accepted {
         if let Ok(mut stats) = wake.stats.lock() {
             stats.exported_batches += 1;
             stats.exported_spans += spans;
@@ -658,17 +679,22 @@ fn flush_disk(
             0 => ExportSignal::Traces,
             1 => ExportSignal::Metrics,
             2 => ExportSignal::Logs,
-            _ => ExportSignal::Traces,
+            128 => ExportSignal::TracesProtobuf,
+            129 => ExportSignal::MetricsProtobuf,
+            130 => ExportSignal::LogsProtobuf,
+            // Leave unknown entries recoverable for a newer reader.
+            _ => break,
         };
         let endpoint = endpoint_for(config, stored_signal);
         if endpoint.is_empty() {
             break;
         }
         let body = &stored[1..];
-        if send_with_retry(stored_signal, endpoint, sink, body, config, wake) {
+        let outcome = send_with_retry(stored_signal, endpoint, sink, body, config, wake);
+        if outcome != SendOutcome::Exhausted {
             if q.ack_front().is_ok() {
                 if let Ok(mut stats) = wake.stats.lock() {
-                    stats.exported_batches += 1;
+                    if outcome == SendOutcome::Accepted { stats.exported_batches += 1; }
                 }
             }
         } else {
@@ -679,11 +705,14 @@ fn flush_disk(
 
 fn endpoint_for(config: &ExportConfig, signal: ExportSignal) -> &str {
     match signal {
-        ExportSignal::Traces => &config.traces_endpoint,
-        ExportSignal::Metrics => &config.metrics_endpoint,
-        ExportSignal::Logs => &config.logs_endpoint,
+        ExportSignal::Traces | ExportSignal::TracesProtobuf => &config.traces_endpoint,
+        ExportSignal::Metrics | ExportSignal::MetricsProtobuf => &config.metrics_endpoint,
+        ExportSignal::Logs | ExportSignal::LogsProtobuf => &config.logs_endpoint,
     }
 }
+
+#[derive(PartialEq, Debug)]
+enum SendOutcome { Accepted, Rejected, Exhausted }
 
 fn send_with_retry(
     signal: ExportSignal,
@@ -692,18 +721,23 @@ fn send_with_retry(
     body: &[u8],
     config: &ExportConfig,
     wake: &Shared,
-) -> bool {
+) -> SendOutcome {
     let mut attempt = 0u32;
     loop {
         match sink.send(signal, endpoint, body) {
-            Ok(()) => return true,
+            Ok(()) => return SendOutcome::Accepted,
+            Err(code) if code > 0 => {
+                if let Ok(mut stats) = wake.stats.lock() { stats.export_failures += 1; }
+                // OTLP permanent/partial rejection must not be retried or persisted.
+                return SendOutcome::Rejected;
+            }
             Err(_) => {
                 attempt += 1;
                 if let Ok(mut stats) = wake.stats.lock() {
                     stats.retries += 1;
                 }
                 if attempt > config.max_retries {
-                    return false;
+                    return SendOutcome::Exhausted;
                 }
                 let delay = config
                     .base_backoff_ms
@@ -743,6 +777,80 @@ pub fn notify_span_queued() {
 mod tests {
     use super::*;
     use crate::engine::Config;
+
+    struct CaptureSink(Arc<Mutex<Vec<(ExportSignal, Vec<u8>)>>>);
+    impl ExportSink for CaptureSink {
+        fn send(&mut self, signal: ExportSignal, _: &str, body: &[u8]) -> Result<(), i32> {
+            self.0.lock().unwrap().push((signal, body.to_vec()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn binary_worker_exports_all_signals_and_typed_events() {
+        use prost::Message;
+        use opentelemetry_proto::tonic::collector::{logs::v1::ExportLogsServiceRequest,
+            metrics::v1::ExportMetricsServiceRequest, trace::v1::ExportTraceServiceRequest};
+        let engine = Box::leak(Box::new(Engine::new(Config::default()).unwrap()));
+        engine.start();
+        let name = engine.span_register_name("actual.name").unwrap();
+        let span = engine.span_start(name, None).unwrap();
+        engine.span_end(span.handle).unwrap();
+        let counter = engine.metric_register_plain("hits", "1", Kind::Counter).unwrap();
+        engine.metric_record(counter, 3.0).unwrap();
+        engine.log_emit_utf8(&LogRecord { severity: 17, ..Default::default() }, "error text").unwrap();
+        engine.event_emit(&LogRecord { severity: 9, timestamp_unix_nanos: 50, ..Default::default() },
+            &"quest.clear".encode_utf16().collect::<Vec<_>>(), 10,
+            &[crate::metrics::Attr { key: "score", value: crate::metrics::AttrValue::Int(42) }]).unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let handle = ExportHandle::start(engine, ExportConfig { protobuf: true, ..Default::default() }, Box::new(CaptureSink(captured.clone()))).unwrap();
+        handle.flush(2000).unwrap();
+        handle.stop();
+        let got = captured.lock().unwrap();
+        let traces = &got.iter().find(|(s, _)| *s == ExportSignal::TracesProtobuf).unwrap().1;
+        let traces = ExportTraceServiceRequest::decode(traces.as_slice()).unwrap();
+        assert_eq!(traces.resource_spans[0].scope_spans[0].spans[0].name, "actual.name");
+        let metrics = &got.iter().find(|(s, _)| *s == ExportSignal::MetricsProtobuf).unwrap().1;
+        ExportMetricsServiceRequest::decode(metrics.as_slice()).unwrap();
+        let logs = &got.iter().find(|(s, _)| *s == ExportSignal::LogsProtobuf).unwrap().1;
+        let logs = ExportLogsServiceRequest::decode(logs.as_slice()).unwrap();
+        let records = &logs.resource_logs[0].scope_logs[0].log_records;
+        assert_eq!(records.len(), 2);
+        let event = records.iter().find(|r| r.event_name == "quest.clear").unwrap();
+        assert_eq!((event.time_unix_nano, event.observed_time_unix_nano), (10, 50));
+        assert_eq!(event.attributes.len(), 2);
+    }
+
+    #[test]
+    fn durable_entries_retain_their_protocol_across_configuration_changes() {
+        for protobuf in [false, true] {
+            let path = std::env::temp_dir().join(format!("unimetry-mixed-{}-{protobuf}.bin", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            {
+                let mut queue = DiskQueue::open(&path, 4096).unwrap();
+                for tag in [0u8, 1, 2, 128, 129, 130] {
+                    let mut bytes = vec![tag];
+                    bytes.extend_from_slice(if tag < 128 { b"{}" } else { b"\x0a\x00" });
+                    queue.push(&bytes).unwrap();
+                }
+            }
+            let engine = Box::leak(Box::new(Engine::new(Config::default()).unwrap()));
+            engine.start();
+            let captured = Arc::new(Mutex::new(Vec::new()));
+            let handle = ExportHandle::start(engine, ExportConfig { protobuf, disk_path: Some(path.clone()), ..Default::default() },
+                Box::new(CaptureSink(captured.clone()))).unwrap();
+            handle.flush(2000).unwrap();
+            handle.stop();
+            let got = captured.lock().unwrap();
+            assert_eq!(got.len(), 6);
+            for ((signal, body), tag) in got.iter().zip([0, 1, 2, 128, 129, 130]) {
+                assert_eq!(*signal as u32, tag);
+                assert_eq!(body.as_slice(), if tag < 128 { b"{}" } else { b"\x0a\x00" });
+            }
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+            let _ = std::fs::remove_file(path);
+        }
+    }
 
     #[test]
     fn worker_exports_finished_spans() {

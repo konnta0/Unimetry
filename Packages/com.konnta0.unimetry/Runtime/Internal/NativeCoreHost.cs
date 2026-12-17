@@ -145,10 +145,10 @@ namespace Unimetry.Internal
             try
             {
                 var version = NativeCoreFfi.unimetry_abi_version();
-                if (version == 0)
+                if (version != NativeCoreFfi.RequiredAbiVersion)
                 {
                     available = false;
-                    lastReason = "unimetry_abi_version returned 0";
+                    lastReason = "native ABI mismatch: expected " + NativeCoreFfi.RequiredAbiVersion + ", received " + version;
                     return;
                 }
 

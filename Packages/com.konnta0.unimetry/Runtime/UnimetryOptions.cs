@@ -20,6 +20,9 @@ namespace Unimetry
         /// </summary>
         public string Endpoint { get; set; } = string.Empty;
 
+        /// <summary>OTLP/HTTP encoding. Existing integrations default to JSON.</summary>
+        public OtlpProtocol Protocol { get; set; } = OtlpProtocol.HttpJson;
+
         /// <summary>
         /// OpenTelemetry <c>service.name</c> resource attribute.
         /// </summary>
@@ -193,6 +196,10 @@ namespace Unimetry
 
         internal void Validate()
         {
+            if (Protocol != OtlpProtocol.HttpJson && Protocol != OtlpProtocol.HttpProtobuf)
+            {
+                throw new InvalidOperationException("Unknown OTLP protocol.");
+            }
             if (Enabled && string.IsNullOrWhiteSpace(Endpoint))
             {
                 throw new InvalidOperationException("Unimetry endpoint must be configured.");

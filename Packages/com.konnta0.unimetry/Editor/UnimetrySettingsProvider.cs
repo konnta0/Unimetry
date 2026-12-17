@@ -41,6 +41,7 @@ namespace Unimetry.Editor
             serialized.Update();
             EditorGUILayout.PropertyField(serialized.FindProperty("Enabled"));
             EditorGUILayout.PropertyField(serialized.FindProperty("Endpoint"));
+            EditorGUILayout.PropertyField(serialized.FindProperty("Protocol"));
             EditorGUILayout.PropertyField(serialized.FindProperty("ServiceName"));
             EditorGUILayout.PropertyField(serialized.FindProperty("ServiceVersion"));
             EditorGUILayout.PropertyField(serialized.FindProperty("DeploymentEnvironment"));

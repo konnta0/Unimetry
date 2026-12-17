@@ -131,7 +131,7 @@ namespace Unimetry.Internal
 
         public async AsyncTask FlushAsync(CancellationToken cancellationToken)
         {
-            await Umq1Migrator.TryMigrateAsync(options, cancellationToken);
+            await Umq1Migrator.TryMigrateAsync(options, cancellationToken, queue);
             await flusher.FlushAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             const ulong timeoutMs = 30_000UL;

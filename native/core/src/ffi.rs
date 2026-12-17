@@ -13,7 +13,7 @@ use crate::metrics::{Attr, AttrValue, Kind, MAX_RAW_ATTRIBUTES};
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 7;
+pub const ABI_VERSION: u32 = 8;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -1037,6 +1037,38 @@ pub struct ExportStatsRaw {
 const EXPORT_FLAG_METRICS: u32 = 1;
 const EXPORT_FLAG_LOGS: u32 = 2;
 const EXPORT_FLAG_DISK: u32 = 4;
+const EXPORT_FLAG_PROTOBUF: u32 = 8;
+
+/// Converts OTLP JSON on the export path. Returns required/written byte count;
+/// null output with capacity zero queries the size. Signal: 0 traces, 1 metrics, 2 logs.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_otlp_json_to_protobuf(
+    signal: u32, json: *const u8, json_len: i32, output: *mut u8, capacity: i32,
+) -> i32 {
+    guard(|| {
+        if json.is_null() || json_len <= 0 || json_len > 16 * 1024 * 1024 || capacity < 0 {
+            return Err(ERR_ARGUMENT);
+        }
+        let bytes = match crate::export::otlp_proto::json_to_proto(signal, std::slice::from_raw_parts(json, json_len as usize)) {
+            Ok(v) => v, Err(e) => return Err(e),
+        };
+        if bytes.len() > i32::MAX as usize { return Err(ERR_ARGUMENT); }
+        if capacity == 0 { return Ok(bytes.len() as i32); }
+        if output.is_null() || (capacity as usize) < bytes.len() { return Err(ERR_ARGUMENT); }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+        Ok(bytes.len() as i32)
+    }).unwrap_or_else(|e| e)
+}
+
+/// Checks a binary Export*ServiceResponse: 0 full, 1 partial, negative malformed.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_otlp_validate_response(signal: u32, body: *const u8, length: i32) -> i32 {
+    guard(|| {
+        if length < 0 || length > 16 * 1024 * 1024 || (body.is_null() && length != 0) { return Err(ERR_ARGUMENT); }
+        let bytes = if length == 0 { &[] } else { std::slice::from_raw_parts(body, length as usize) };
+        Ok(crate::export::otlp_proto::validate_response(signal, bytes))
+    }).unwrap_or_else(|e| e)
+}
 
 unsafe fn export_config_from_raw(raw: *const ExportConfigRaw) -> Result<crate::export::ExportConfig, i32> {
     let mut config = crate::export::ExportConfig::default();
@@ -1109,6 +1141,7 @@ unsafe fn export_config_from_raw(raw: *const ExportConfigRaw) -> Result<crate::e
     if value.struct_size != 0 {
         config.export_metrics = (value.flags & EXPORT_FLAG_METRICS) != 0;
         config.export_logs = (value.flags & EXPORT_FLAG_LOGS) != 0;
+        config.protobuf = (value.flags & EXPORT_FLAG_PROTOBUF) != 0;
         if (value.flags & EXPORT_FLAG_DISK) != 0 && value.disk_path_len > 0 {
             let path = text(value.disk_path, value.disk_path_len, MAX_TEXT_BYTES, false)?;
             config.disk_path = Some(std::path::PathBuf::from(path));
