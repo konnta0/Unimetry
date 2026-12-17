@@ -4,14 +4,20 @@ Notable changes to Unimetry are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
 ### Added
 
 - Android `unimetry_core` plugins for `armeabi-v7a` and `x86_64` (alongside `arm64-v8a`), matching the crash helper ABIs so those players are not forced into NoOp.
 - Optional OTLP/HTTP Protobuf (`UnimetryOptions.Protocol` / `OtlpProtocol.HttpProtobuf`, default remains JSON). Native Core ABI 8 adds `unimetry_otlp_json_to_protobuf` / response validation; managed and native export paths set `application/x-protobuf` when selected.
 - Native Core ABI 9: `unimetry_resource_set` copies managed resource attributes (including `deployment.environment`) onto the engine for OTLP encode. `UnimetryClient.Initialize` and `SetResourceAttribute` push the snapshot after init.
+- Windows `Plugins/Windows/unimetry_core.dll` packaging validators and mobile native CI workflow hooks.
 
 ### Changed
 
+- **Breaking (Git URL):** The UPM package moved from the repository root to `Packages/com.konnta0.unimetry`. Update installs from `?path=/` to `?path=/Packages/com.konnta0.unimetry`. Development trees are `native/`, `docs/`, and `samples/` beside the package (no `upm` compatibility branch).
+- `validate-package.sh` requires macOS / Windows / Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) / iOS `unimetry_core` plugins and prints their byte sizes.
+- CI builds host natives and installs them into the package Plugins tree via `native/core/package-plugins.sh`.
 - Docs no longer list metric attribute / histogram `explicitBounds`/`min`/`max` omission as a known exporter defect; Native OTLP JSON and Protobuf encode those fields (shared `metrics_request`).
 - Phase 6: Unimetry ships Rust Native Core as the sole live telemetry path. Public surface is `Enabled` / `IsTelemetryActive` / `DisableReason` (breaking: remove `UnimetryOptions.Backend` / `ActiveBackend` product use). Native init/export failure → NoOp (not Managed). Metrics/spans/error-logs/events use Native (`unimetry_event_emit`, ABI 6); `FlushAsync` waits on the export worker (`unimetry_export_flush`, ABI 7). UMQ1 one-shot migrator + `umq1.migrated` marker (never deletes unsent data). Package ships `unimetry_core` via `package-plugins.sh`; release CI builds multi-OS artifacts. Native `export.queue` is plaintext by formal decision. Obsolete `TelemetryBackend` remains only for Unity settings serialization (0/1 → enabled, 2 → disabled).
 - Added an editor-only native-core proof of concept under `native/core`. It is not called by the shipping runtime. `native/core/build.sh` builds the macOS dylib used by `NativeCorePoCTests`. The sample benchmark reports Unity Profiler GC allocation, GC counts and pause, native allocation counts, and process resident memory separately.
@@ -26,18 +32,6 @@ Notable changes to Unimetry are documented in this file.
 ### Fixed
 
 - A span that ends with no span recorder installed no longer builds the `PendingExport` payload.
-
-## [0.14.0] - 2026-12-17
-
-### Changed
-
-- **Breaking (Git URL):** The UPM package moved from the repository root to `Packages/com.konnta0.unimetry`. Update installs from `?path=/` to `?path=/Packages/com.konnta0.unimetry`. Development trees are `native/`, `docs/`, and `samples/` beside the package (no `upm` compatibility branch).
-- `validate-package.sh` requires macOS / Windows / Android arm64 / iOS `unimetry_core` plugins and prints their byte sizes.
-- CI builds host natives and installs them into the package Plugins tree via `native/core/package-plugins.sh`.
-
-### Added
-
-- Windows `Plugins/Windows/unimetry_core.dll` packaging validators and mobile native CI workflow hooks.
 
 ## [0.13.0] - 2026-12-04
 
