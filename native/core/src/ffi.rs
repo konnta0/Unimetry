@@ -13,7 +13,7 @@ use crate::metrics::{Attr, AttrValue, Kind, OwnedAttr, OwnedValue, MAX_RAW_ATTRI
 use crate::spans::{FinishedSpan, ParentContext};
 use crate::{guard, ERR_ARGUMENT, ERR_STATE};
 
-pub const ABI_VERSION: u32 = 9;
+pub const ABI_VERSION: u32 = 10;
 
 const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Most spans one `unimetry_span_pop_many` call returns. The batch buffer lives on the stack.
@@ -629,6 +629,49 @@ pub unsafe extern "C" fn unimetry_event_emit(
         let mut storage = [EMPTY; MAX_RAW_ATTRIBUTES];
         let count = convert_attributes(attributes, attribute_count, &mut storage)?;
         engine.event_emit(&record, name, start_unix_nanos, &storage[..count])
+    }))
+}
+
+/// Registers an event name as UTF-8 and returns a 1-based id. The text is copied before return.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_event_name_register(
+    name: *const u8,
+    name_len: i32,
+    out_id: *mut u32,
+) -> i32 {
+    code(run(|engine| {
+        let name = text(name, name_len, MAX_NAME_BYTES, false)?;
+        write_out(out_id, engine.event_name_register(name)?)
+    }))
+}
+
+/// Registers a common attribute set and returns a 1-based id. An empty set returns `0`.
+/// Attributes use the same `AttrRaw` layout as metrics (max [`MAX_RAW_ATTRIBUTES`]).
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_event_attr_set(
+    attributes: *const AttrRaw,
+    attribute_count: i32,
+    out_id: *mut u32,
+) -> i32 {
+    code(run(|engine| {
+        let mut storage = [EMPTY; MAX_RAW_ATTRIBUTES];
+        let count = convert_attributes(attributes, attribute_count, &mut storage)?;
+        write_out(out_id, engine.event_attr_set_register(&storage[..count])?)
+    }))
+}
+
+/// Queues a finished event using registered name and attribute-set ids.
+/// `attr_set_id` of `0` means no attributes. `record.timestamp_unix_nanos` is the end time.
+#[no_mangle]
+pub unsafe extern "C" fn unimetry_event_emit_ids(
+    record: *const LogRecordRaw,
+    name_id: u32,
+    start_unix_nanos: u64,
+    attr_set_id: u32,
+) -> i32 {
+    code(run(|engine| {
+        let record = log_record(read_in(record)?);
+        engine.event_emit_ids(&record, name_id, start_unix_nanos, attr_set_id)
     }))
 }
 

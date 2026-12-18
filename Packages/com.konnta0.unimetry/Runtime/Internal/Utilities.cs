@@ -18,6 +18,48 @@ namespace Unimetry.Internal
             return CreateHexId(8);
         }
 
+        /// <summary>Fills a 128-bit trace id without allocating hex strings.</summary>
+        public static void CreateTraceIdParts(out ulong high, out ulong low)
+        {
+            var bytes = new byte[16];
+            using (var random = RandomNumberGenerator.Create())
+            {
+                random.GetBytes(bytes);
+            }
+
+            high = ReadUInt64(bytes, 0);
+            low = ReadUInt64(bytes, 8);
+            if ((high | low) == 0)
+            {
+                low = 1;
+            }
+        }
+
+        /// <summary>Creates a non-zero 64-bit span id without allocating a hex string.</summary>
+        public static ulong CreateSpanIdValue()
+        {
+            var bytes = new byte[8];
+            using (var random = RandomNumberGenerator.Create())
+            {
+                random.GetBytes(bytes);
+            }
+
+            var value = ReadUInt64(bytes, 0);
+            return value == 0 ? 1UL : value;
+        }
+
+        private static ulong ReadUInt64(byte[] bytes, int offset)
+        {
+            return ((ulong)bytes[offset] << 56)
+                | ((ulong)bytes[offset + 1] << 48)
+                | ((ulong)bytes[offset + 2] << 40)
+                | ((ulong)bytes[offset + 3] << 32)
+                | ((ulong)bytes[offset + 4] << 24)
+                | ((ulong)bytes[offset + 5] << 16)
+                | ((ulong)bytes[offset + 6] << 8)
+                | bytes[offset + 7];
+        }
+
         public static string CreateFingerprint(string exceptionType, string message, string stackTrace)
         {
             var input = string.Concat(exceptionType, "\n", message, "\n", GetStackPrefix(stackTrace));

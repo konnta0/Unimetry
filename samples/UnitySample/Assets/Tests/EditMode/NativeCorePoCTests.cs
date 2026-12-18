@@ -105,8 +105,8 @@ namespace Unimetry.Tests
 
             var report = NativeCoreManagedScenarios.Measure();
             TestContext.WriteLine(report);
-            Assert.That(report, Does.Contain("phase=managed_span_no_recorder"));
-            Assert.That(report, Does.Contain("latency name=managed_span_no_recorder_latency"));
+            Assert.That(report, Does.Contain("phase=local_only_span"));
+            Assert.That(report, Does.Contain("latency name=local_only_span_latency"));
         }
 
         [Test]

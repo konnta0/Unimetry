@@ -12,11 +12,36 @@ namespace Unimetry.Internal
     internal static unsafe class NativeRecordBridge
     {
         private static readonly object Gate = new object();
-        private static readonly Dictionary<string, uint> Instruments = new Dictionary<string, uint>(64);
+        private static readonly Dictionary<InstrumentLookup, uint> Instruments = new Dictionary<InstrumentLookup, uint>(64);
         private static readonly Dictionary<uint, uint> EmptySeries = new Dictionary<uint, uint>(64);
+        private static readonly Dictionary<ulong, AttributedSeriesEntry> AttributedSeries = new Dictionary<ulong, AttributedSeriesEntry>(128);
         private static readonly Dictionary<string, uint> SpanNames = new Dictionary<string, uint>(64);
+        private static readonly Dictionary<string, uint> EventNames = new Dictionary<string, uint>(64);
         private static volatile bool active;
         private static long metricEpoch;
+        private static int registeredEventAttrVersion = int.MinValue;
+        private static uint registeredEventAttrSetId;
+
+        [ThreadStatic]
+        private static byte[] utf8Scratch;
+
+        [ThreadStatic]
+        private static EventTag[] pointTagScratch;
+
+        [ThreadStatic]
+        private static EventTag[] eventTagScratch;
+
+        [ThreadStatic]
+        private static string lastEventName;
+
+        [ThreadStatic]
+        private static uint lastEventNameId;
+
+        [ThreadStatic]
+        private static int lastEventAttrVersion = int.MinValue;
+
+        [ThreadStatic]
+        private static uint lastEventAttrSetId;
 
         internal static bool IsActive
         {
@@ -28,14 +53,15 @@ namespace Unimetry.Internal
         {
             lock (Gate)
             {
-                if (active)
-                {
-                    return;
-                }
-
+                // Always refresh caches: NativeTelemetry / NativeCoreHost may have restarted
+                // the engine while this bridge stayed active (stale name/series ids).
                 Instruments.Clear();
                 EmptySeries.Clear();
+                AttributedSeries.Clear();
                 SpanNames.Clear();
+                EventNames.Clear();
+                registeredEventAttrVersion = int.MinValue;
+                registeredEventAttrSetId = 0;
                 metricEpoch++;
                 active = true;
             }
@@ -48,7 +74,11 @@ namespace Unimetry.Internal
                 active = false;
                 Instruments.Clear();
                 EmptySeries.Clear();
+                AttributedSeries.Clear();
                 SpanNames.Clear();
+                EventNames.Clear();
+                registeredEventAttrVersion = int.MinValue;
+                registeredEventAttrSetId = 0;
             }
         }
 
@@ -131,21 +161,27 @@ namespace Unimetry.Internal
             Record(name, value, unit, 3u, attributes);
         }
 
+        /// <summary>
+        /// Starts a span with binary parent ids. Does not allocate hex strings.
+        /// </summary>
         internal static bool TryStartSpan(
             string name,
-            string parentTraceId,
-            string parentSpanId,
+            ulong parentTraceHigh,
+            ulong parentTraceLow,
+            ulong parentSpanId,
             bool remote,
             out ulong handle,
-            out string traceId,
-            out string spanId,
-            out string resolvedParentSpanId,
+            out ulong traceHigh,
+            out ulong traceLow,
+            out ulong spanId,
+            out ulong resolvedParentSpanId,
             out long startUnixNano)
         {
             handle = 0;
-            traceId = string.Empty;
-            spanId = string.Empty;
-            resolvedParentSpanId = string.Empty;
+            traceHigh = 0;
+            traceLow = 0;
+            spanId = 0;
+            resolvedParentSpanId = 0;
             startUnixNano = EventClock.UnixNano();
             if (!active || string.IsNullOrEmpty(name))
             {
@@ -159,12 +195,11 @@ namespace Unimetry.Internal
 
             NativeCoreFfi.SpanContextRaw parent = default;
             NativeCoreFfi.SpanContextRaw* parentPtr = null;
-            if (TryParseTraceId(parentTraceId, out var high, out var low) &&
-                TryParseSpanId(parentSpanId, out var parentId))
+            if (parentSpanId != 0 && (parentTraceHigh | parentTraceLow) != 0)
             {
-                parent.TraceHigh = high;
-                parent.TraceLow = low;
-                parent.SpanId = parentId;
+                parent.TraceHigh = parentTraceHigh;
+                parent.TraceLow = parentTraceLow;
+                parent.SpanId = parentSpanId;
                 parent.Flags = 1u; // sampled
                 if (remote)
                 {
@@ -182,13 +217,10 @@ namespace Unimetry.Internal
             }
 
             handle = started.Handle;
-            traceId = FormatTraceId(started.TraceHigh, started.TraceLow);
-            spanId = FormatSpanId(started.SpanId);
-            if (started.ParentSpanId != 0)
-            {
-                resolvedParentSpanId = FormatSpanId(started.ParentSpanId);
-            }
-
+            traceHigh = started.TraceHigh;
+            traceLow = started.TraceLow;
+            spanId = started.SpanId;
+            resolvedParentSpanId = started.ParentSpanId;
             return true;
         }
 
@@ -250,8 +282,137 @@ namespace Unimetry.Internal
                 return;
             }
 
-            var tags = BuildPointTags(out var tagCount);
-            EmitEventCore(name, (ulong)unixNano, (ulong)unixNano, (uint)severity, tags, tagCount);
+            if (!TryRegisterEventName(name, out var nameId))
+            {
+                return;
+            }
+
+            if (!TryEnsureEventAttrSet(out var attrSetId))
+            {
+                return;
+            }
+
+            var record = new NativeCoreFfi.LogRecordRaw
+            {
+                TimestampUnixNanos = (ulong)unixNano,
+                Severity = (uint)severity,
+            };
+            NativeCoreFfi.unimetry_event_emit_ids(&record, nameId, (ulong)unixNano, attrSetId);
+        }
+
+        private static bool TryRegisterEventName(string name, out uint nameId)
+        {
+            if (ReferenceEquals(lastEventName, name) || (lastEventName != null && string.Equals(lastEventName, name, StringComparison.Ordinal)))
+            {
+                nameId = lastEventNameId;
+                return true;
+            }
+
+            lock (Gate)
+            {
+                if (EventNames.TryGetValue(name, out nameId))
+                {
+                    lastEventName = name;
+                    lastEventNameId = nameId;
+                    return true;
+                }
+            }
+
+            var bytes = Encoding.UTF8.GetBytes(name);
+            uint slot = 0;
+            int code;
+            fixed (byte* pointer = bytes)
+            {
+                code = NativeCoreFfi.unimetry_event_name_register(pointer, bytes.Length, &slot);
+            }
+
+            if (code != NativeCoreFfi.Ok)
+            {
+                nameId = 0;
+                return false;
+            }
+
+            lock (Gate)
+            {
+                EventNames[name] = slot;
+            }
+
+            lastEventName = name;
+            lastEventNameId = slot;
+            nameId = slot;
+            return true;
+        }
+
+        private static bool TryEnsureEventAttrSet(out uint attrSetId)
+        {
+            var version = EventAttributes.Version;
+            if (lastEventAttrVersion == version)
+            {
+                attrSetId = lastEventAttrSetId;
+                return true;
+            }
+
+            lock (Gate)
+            {
+                if (registeredEventAttrVersion == version)
+                {
+                    attrSetId = registeredEventAttrSetId;
+                    lastEventAttrVersion = version;
+                    lastEventAttrSetId = attrSetId;
+                    return true;
+                }
+            }
+
+            var tags = pointTagScratch;
+            if (tags == null || tags.Length < EventAttributes.MaxCount)
+            {
+                tags = new EventTag[EventAttributes.MaxCount];
+                pointTagScratch = tags;
+            }
+
+            var tagCount = EventAttributes.CopyAll(tags);
+            if (tagCount == 0)
+            {
+                lock (Gate)
+                {
+                    registeredEventAttrVersion = version;
+                    registeredEventAttrSetId = 0;
+                }
+
+                lastEventAttrVersion = version;
+                lastEventAttrSetId = 0;
+                attrSetId = 0;
+                return true;
+            }
+
+            var encoding = Encoding.UTF8;
+            var needed = MeasureUtf8Bytes(encoding, tags, tagCount);
+            var heap = RentUtf8Scratch(needed);
+            var attrs = stackalloc NativeCoreFfi.AttrRaw[tagCount];
+            uint slot = 0;
+            int code;
+            fixed (byte* basePointer = heap)
+            {
+                var valid = WriteAttrRaws(encoding, tags, tagCount, basePointer, attrs);
+                code = NativeCoreFfi.unimetry_event_attr_set(attrs, valid, &slot);
+            }
+
+            if (code != NativeCoreFfi.Ok)
+            {
+                attrSetId = 0;
+                return false;
+            }
+
+            lock (Gate)
+            {
+                registeredEventAttrVersion = version;
+                registeredEventAttrSetId = slot;
+            }
+
+            lastEventAttrVersion = version;
+            lastEventAttrSetId = slot;
+            attrSetId = slot;
+            return true;
         }
 
         private static void EmitEventCore(
@@ -263,18 +424,8 @@ namespace Unimetry.Internal
             int tagCount)
         {
             var encoding = Encoding.UTF8;
-            var needed = 0;
-            for (var index = 0; index < tagCount; index++)
-            {
-                var tag = tags[index];
-                needed += encoding.GetMaxByteCount(tag.Key == null ? 0 : tag.Key.Length);
-                if (tag.Kind == EventTagKind.String)
-                {
-                    needed += encoding.GetMaxByteCount(tag.Text == null ? 0 : tag.Text.Length);
-                }
-            }
-
-            var heap = needed == 0 ? Array.Empty<byte>() : new byte[needed];
+            var needed = MeasureUtf8Bytes(encoding, tags, tagCount);
+            var heap = RentUtf8Scratch(needed);
             var attrs = stackalloc NativeCoreFfi.AttrRaw[tagCount == 0 ? 1 : tagCount];
             var record = new NativeCoreFfi.LogRecordRaw
             {
@@ -284,40 +435,7 @@ namespace Unimetry.Internal
             fixed (byte* basePointer = heap)
             fixed (char* nameChars = name)
             {
-                var used = 0;
-                var valid = 0;
-                for (var index = 0; index < tagCount; index++)
-                {
-                    var tag = tags[index];
-                    if (string.IsNullOrEmpty(tag.Key))
-                    {
-                        continue;
-                    }
-
-                    if (tag.Kind == EventTagKind.String && tag.Text == null)
-                    {
-                        continue;
-                    }
-
-                    var item = new NativeCoreFfi.AttrRaw
-                    {
-                        Kind = ToNativeAttrKind(tag.Kind),
-                        Bits = unchecked((ulong)tag.Bits),
-                        Key = basePointer + used,
-                    };
-                    item.KeyLen = (uint)EncodeUtf8(encoding, tag.Key, basePointer + used);
-                    used += (int)item.KeyLen;
-                    if (tag.Kind == EventTagKind.String)
-                    {
-                        item.Text = basePointer + used;
-                        item.TextLen = (uint)EncodeUtf8(encoding, tag.Text, basePointer + used);
-                        used += (int)item.TextLen;
-                        item.Bits = 0;
-                    }
-
-                    attrs[valid++] = item;
-                }
-
+                var valid = WriteAttrRaws(encoding, tags, tagCount, basePointer, attrs);
                 NativeCoreFfi.unimetry_event_emit(
                     &record,
                     (ushort*)nameChars,
@@ -331,8 +449,14 @@ namespace Unimetry.Internal
         private static EventTag[] BuildEventTags(EventHandle handle, out int count)
         {
             // Duration is derived at OTLP encode time from start (body) and end (record timestamp).
-            var capacity = EventBuffer.MaxTags + EventAttributes.MaxCount + 4;
-            var tags = new EventTag[capacity];
+            const int capacity = EventBuffer.MaxTags + EventAttributes.MaxCount + 4;
+            var tags = eventTagScratch;
+            if (tags == null || tags.Length < capacity)
+            {
+                tags = new EventTag[capacity];
+                eventTagScratch = tags;
+            }
+
             count = 0;
             if (!string.IsNullOrEmpty(handle.ExceptionType))
             {
@@ -354,13 +478,6 @@ namespace Unimetry.Internal
             }
 
             count += EventAttributes.CopyMissing(tags, count, tags.Length - count);
-            return tags;
-        }
-
-        private static EventTag[] BuildPointTags(out int count)
-        {
-            var tags = new EventTag[EventAttributes.MaxCount];
-            count = EventAttributes.CopyMissing(tags, 0, tags.Length);
             return tags;
         }
 
@@ -400,10 +517,57 @@ namespace Unimetry.Internal
                 return;
             }
 
-            RecordWithAttributes(instrument, value, attributes);
+            if (TryGetAttributedSeries(instrument, attributes, out var cached))
+            {
+                NativeCoreFfi.unimetry_metric_record(cached, value);
+                return;
+            }
+
+            var seriesId = ResolveAttributedSeries(instrument, attributes);
+            if (seriesId != 0)
+            {
+                NativeCoreFfi.unimetry_metric_record(seriesId, value);
+            }
         }
 
         private static uint RecordWithAttributes(uint instrument, double value, MetricAttribute[] attributes, bool register = false)
+        {
+            if (register)
+            {
+                return ResolveAttributedSeries(instrument, attributes);
+            }
+
+            if (TryGetAttributedSeries(instrument, attributes, out var cached))
+            {
+                NativeCoreFfi.unimetry_metric_record(cached, value);
+                return cached;
+            }
+
+            var seriesId = ResolveAttributedSeries(instrument, attributes);
+            if (seriesId != 0)
+            {
+                NativeCoreFfi.unimetry_metric_record(seriesId, value);
+            }
+
+            return seriesId;
+        }
+
+        // Caller must hold Gate.
+        private static bool TryGetAttributedSeries(uint instrument, MetricAttribute[] attributes, out uint series)
+        {
+            var key = SeriesCacheKey(instrument, attributes);
+            if (!AttributedSeries.TryGetValue(key, out var entry) || !AttributesMatch(entry.Attributes, attributes))
+            {
+                series = 0;
+                return false;
+            }
+
+            series = entry.SeriesId;
+            return true;
+        }
+
+        // Caller must hold Gate.
+        private static uint ResolveAttributedSeries(uint instrument, MetricAttribute[] attributes)
         {
             var count = attributes.Length;
             if (count > 8)
@@ -412,10 +576,126 @@ namespace Unimetry.Internal
             }
 
             var encoding = Encoding.UTF8;
-            var needed = 0;
+            var tags = pointTagScratch;
+            if (tags == null || tags.Length < count)
+            {
+                tags = new EventTag[Math.Max(count, EventAttributes.MaxCount)];
+                pointTagScratch = tags;
+            }
+
             for (var index = 0; index < count; index++)
             {
-                var tag = attributes[index].Tag;
+                tags[index] = attributes[index].Tag;
+            }
+
+            var needed = MeasureUtf8Bytes(encoding, tags, count);
+            var heap = RentUtf8Scratch(needed);
+            var attrs = stackalloc NativeCoreFfi.AttrRaw[count == 0 ? 1 : count];
+            uint id = 0;
+            fixed (byte* basePointer = heap)
+            {
+                var valid = WriteAttrRaws(encoding, tags, count, basePointer, attrs);
+                if (NativeCoreFfi.unimetry_metric_series(instrument, attrs, valid, &id) != NativeCoreFfi.Ok)
+                {
+                    return 0;
+                }
+            }
+
+            var key = SeriesCacheKey(instrument, attributes);
+            if (!AttributedSeries.TryGetValue(key, out var existing) || AttributesMatch(existing.Attributes, attributes))
+            {
+                AttributedSeries[key] = new AttributedSeriesEntry(attributes, id);
+            }
+
+            return id;
+        }
+
+        private static ulong SeriesCacheKey(uint instrument, MetricAttribute[] attributes)
+        {
+            unchecked
+            {
+                var hash = 14695981039346656037UL ^ instrument;
+                var count = attributes.Length > 8 ? 8 : attributes.Length;
+                for (var index = 0; index < count; index++)
+                {
+                    var tag = attributes[index].Tag;
+                    hash ^= (uint)(tag.Key == null ? 0 : tag.Key.GetHashCode());
+                    hash *= 1099511628211UL;
+                    hash ^= (uint)tag.Kind;
+                    hash *= 1099511628211UL;
+                    hash ^= (ulong)tag.Bits;
+                    hash *= 1099511628211UL;
+                    if (tag.Kind == EventTagKind.String && tag.Text != null)
+                    {
+                        hash ^= (uint)tag.Text.GetHashCode();
+                        hash *= 1099511628211UL;
+                    }
+                }
+
+                return hash;
+            }
+        }
+
+        private static bool AttributesMatch(MetricAttribute[] left, MetricAttribute[] right)
+        {
+            if (ReferenceEquals(left, right))
+            {
+                return true;
+            }
+
+            if (left == null || right == null)
+            {
+                return false;
+            }
+
+            var leftCount = left.Length > 8 ? 8 : left.Length;
+            var rightCount = right.Length > 8 ? 8 : right.Length;
+            if (leftCount != rightCount)
+            {
+                return false;
+            }
+
+            for (var index = 0; index < leftCount; index++)
+            {
+                var a = left[index].Tag;
+                var b = right[index].Tag;
+                if (a.Kind != b.Kind || a.Bits != b.Bits)
+                {
+                    return false;
+                }
+
+                if (!string.Equals(a.Key, b.Key, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (a.Kind == EventTagKind.String && !string.Equals(a.Text, b.Text, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private readonly struct AttributedSeriesEntry
+        {
+            internal readonly MetricAttribute[] Attributes;
+            internal readonly uint SeriesId;
+
+            internal AttributedSeriesEntry(MetricAttribute[] attributes, uint seriesId)
+            {
+                Attributes = attributes;
+                SeriesId = seriesId;
+            }
+        }
+
+        private static int MeasureUtf8Bytes(Encoding encoding, EventTag[] tags, int tagCount)
+        {
+            var needed = 0;
+            for (var index = 0; index < tagCount; index++)
+            {
+                var tag = tags[index];
                 needed += encoding.GetMaxByteCount(tag.Key == null ? 0 : tag.Key.Length);
                 if (tag.Kind == EventTagKind.String)
                 {
@@ -423,47 +703,68 @@ namespace Unimetry.Internal
                 }
             }
 
-            var heap = needed == 0 ? Array.Empty<byte>() : new byte[needed];
-            var attrs = stackalloc NativeCoreFfi.AttrRaw[count == 0 ? 1 : count];
-            fixed (byte* basePointer = heap)
+            return needed;
+        }
+
+        private static byte[] RentUtf8Scratch(int needed)
+        {
+            if (needed <= 0)
             {
-                var used = 0;
-                var valid = 0;
-                for (var index = 0; index < count; index++)
-                {
-                    var tag = attributes[index].Tag;
-                    if (tag.Kind == EventTagKind.String && tag.Text == null)
-                    {
-                        continue;
-                    }
-
-                    var item = new NativeCoreFfi.AttrRaw
-                    {
-                        Kind = ToNativeAttrKind(tag.Kind),
-                        Bits = unchecked((ulong)tag.Bits),
-                        Key = basePointer + used,
-                    };
-                    item.KeyLen = (uint)EncodeUtf8(encoding, tag.Key, basePointer + used);
-                    used += (int)item.KeyLen;
-                    if (tag.Kind == EventTagKind.String)
-                    {
-                        item.Text = basePointer + used;
-                        item.TextLen = (uint)EncodeUtf8(encoding, tag.Text, basePointer + used);
-                        used += (int)item.TextLen;
-                        item.Bits = 0;
-                    }
-
-                    attrs[valid++] = item;
-                }
-
-                if (register)
-                {
-                    uint id = 0;
-                    return NativeCoreFfi.unimetry_metric_series(instrument, attrs, valid, &id) == NativeCoreFfi.Ok ? id : 0;
-                }
-                NativeCoreFfi.unimetry_metric_record_attrs(instrument, value, attrs, valid);
-                return 0;
+                return Array.Empty<byte>();
             }
+
+            var scratch = utf8Scratch;
+            if (scratch == null || scratch.Length < needed)
+            {
+                scratch = new byte[Math.Max(needed, 1024)];
+                utf8Scratch = scratch;
+            }
+
+            return scratch;
+        }
+
+        private static int WriteAttrRaws(
+            Encoding encoding,
+            EventTag[] tags,
+            int tagCount,
+            byte* basePointer,
+            NativeCoreFfi.AttrRaw* attrs)
+        {
+            var used = 0;
+            var valid = 0;
+            for (var index = 0; index < tagCount; index++)
+            {
+                var tag = tags[index];
+                if (string.IsNullOrEmpty(tag.Key))
+                {
+                    continue;
+                }
+
+                if (tag.Kind == EventTagKind.String && tag.Text == null)
+                {
+                    continue;
+                }
+
+                var item = new NativeCoreFfi.AttrRaw
+                {
+                    Kind = ToNativeAttrKind(tag.Kind),
+                    Bits = unchecked((ulong)tag.Bits),
+                    Key = basePointer + used,
+                };
+                item.KeyLen = (uint)EncodeUtf8(encoding, tag.Key, basePointer + used);
+                used += (int)item.KeyLen;
+                if (tag.Kind == EventTagKind.String)
+                {
+                    item.Text = basePointer + used;
+                    item.TextLen = (uint)EncodeUtf8(encoding, tag.Text, basePointer + used);
+                    used += (int)item.TextLen;
+                    item.Bits = 0;
+                }
+
+                attrs[valid++] = item;
+            }
+
+            return valid;
         }
 
         private static int EncodeUtf8(Encoding encoding, string text, byte* destination)
@@ -497,7 +798,7 @@ namespace Unimetry.Internal
 
         private static bool TryGetInstrument(string name, string unit, uint kind, out uint instrument)
         {
-            var key = kind.ToString() + "\n" + (unit ?? string.Empty) + "\n" + name;
+            var key = new InstrumentLookup(kind, unit ?? string.Empty, name);
             lock (Gate)
             {
                 if (Instruments.TryGetValue(key, out instrument))
@@ -506,12 +807,54 @@ namespace Unimetry.Internal
                 }
             }
 
-            if (!TryRegisterInstrument(name, unit, kind, out instrument)) return false;
+            if (!TryRegisterInstrument(name, unit, kind, out instrument))
+            {
+                return false;
+            }
+
             lock (Gate)
             {
                 Instruments[key] = instrument;
             }
+
             return true;
+        }
+
+        private readonly struct InstrumentLookup : IEquatable<InstrumentLookup>
+        {
+            private readonly uint kind;
+            private readonly string unit;
+            private readonly string name;
+
+            public InstrumentLookup(uint kind, string unit, string name)
+            {
+                this.kind = kind;
+                this.unit = unit;
+                this.name = name;
+            }
+
+            public bool Equals(InstrumentLookup other)
+            {
+                return kind == other.kind
+                    && string.Equals(unit, other.unit, StringComparison.Ordinal)
+                    && string.Equals(name, other.name, StringComparison.Ordinal);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is InstrumentLookup other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    var hash = (int)kind;
+                    hash = (hash * 397) ^ (unit == null ? 0 : unit.GetHashCode());
+                    hash = (hash * 397) ^ (name == null ? 0 : name.GetHashCode());
+                    return hash;
+                }
+            }
         }
 
         private static bool TryRegisterInstrument(string name, string unit, uint kind, out uint instrument)
@@ -590,75 +933,5 @@ namespace Unimetry.Internal
             return true;
         }
 
-        private static bool TryParseTraceId(string hex, out ulong high, out ulong low)
-        {
-            high = 0;
-            low = 0;
-            if (string.IsNullOrEmpty(hex) || hex.Length != 32)
-            {
-                return false;
-            }
-
-            return TryParseULongHex(hex, 0, 16, out high) && TryParseULongHex(hex, 16, 16, out low);
-        }
-
-        private static bool TryParseSpanId(string hex, out ulong spanId)
-        {
-            spanId = 0;
-            if (string.IsNullOrEmpty(hex) || hex.Length != 16)
-            {
-                return false;
-            }
-
-            return TryParseULongHex(hex, 0, 16, out spanId);
-        }
-
-        private static bool TryParseULongHex(string hex, int start, int length, out ulong value)
-        {
-            value = 0;
-            for (var index = 0; index < length; index++)
-            {
-                var digit = HexValue(hex[start + index]);
-                if (digit < 0)
-                {
-                    value = 0;
-                    return false;
-                }
-
-                value = (value << 4) | (uint)digit;
-            }
-
-            return true;
-        }
-
-        private static int HexValue(char character)
-        {
-            if (character >= '0' && character <= '9')
-            {
-                return character - '0';
-            }
-
-            if (character >= 'a' && character <= 'f')
-            {
-                return character - 'a' + 10;
-            }
-
-            if (character >= 'A' && character <= 'F')
-            {
-                return character - 'A' + 10;
-            }
-
-            return -1;
-        }
-
-        private static string FormatTraceId(ulong high, ulong low)
-        {
-            return high.ToString("x16") + low.ToString("x16");
-        }
-
-        private static string FormatSpanId(ulong spanId)
-        {
-            return spanId.ToString("x16");
-        }
     }
 }

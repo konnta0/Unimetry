@@ -13,7 +13,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::{ResourceSpans, ScopeSpans, Span, Status},
 };
 use prost::Message;
-use crate::logs::{parse_event_body_ref, LogRecord, FLAG_EVENT};
+use crate::logs::{resolve_event_for_export, LogRecord, Logs, FLAG_EVENT};
 use crate::metrics::{Kind, OwnedAttr, OwnedValue, Point};
 use crate::spans::{FinishedSpan, FLAG_SAMPLED};
 /// One collected series, shared by both encodings. Bounds come from the aggregator.
@@ -153,6 +153,7 @@ pub fn encode_logs_proto(
     records: &[(LogRecord, &[u8])],
     resource_attrs: &[OwnedAttr],
     fallback_service: &str,
+    logs: Option<&Logs>,
 ) -> Vec<u8> {
     let log_records = records.iter().map(|(r, body)| {
         let mut log = ProtoLog {
@@ -165,16 +166,16 @@ pub fn encode_logs_proto(
             log.span_id = r.span_id.to_be_bytes().to_vec();
         }
         if r.flags & FLAG_EVENT != 0 {
-            if let Some(event) = parse_event_body_ref(body) {
+            if let Some(event) = resolve_event_for_export(r.flags, body, logs) {
                 log.time_unix_nano = event.start_unix_nanos;
                 log.observed_time_unix_nano = r.timestamp_unix_nanos;
-                log.event_name = event.name.into();
+                log.event_name = event.name.clone();
                 log.severity_text = match r.severity { 1 => "TRACE", 5 => "DEBUG", 13 => "WARN", 17 => "ERROR", 21 => "FATAL", _ => "INFO" }.into();
-                log.body = Some(AnyValue { value: Some(Value::StringValue(event.name.into())) });
+                log.body = Some(AnyValue { value: Some(Value::StringValue(event.name.clone())) });
                 log.attributes.push(kv("unimetry.event.duration_ns", Value::IntValue(r.timestamp_unix_nanos.saturating_sub(event.start_unix_nanos).min(i64::MAX as u64) as i64)));
                 for (kind, key, text, bits) in event.attributes {
-                    log.attributes.push(kv(key, match kind {
-                        0 => Value::StringValue(text.unwrap_or("").into()),
+                    log.attributes.push(kv(&key, match kind {
+                        0 => Value::StringValue(text.unwrap_or_default()),
                         1 => Value::IntValue(bits as i64), 2 => Value::DoubleValue(f64::from_bits(bits)),
                         3 => Value::BoolValue(bits != 0), _ => continue,
                     }));

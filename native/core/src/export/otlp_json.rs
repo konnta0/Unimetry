@@ -1,6 +1,6 @@
 //! Minimal OTLP/HTTP JSON encoding (no protobuf dependency).
 
-use crate::logs::{parse_event_body_ref, LogRecord, FLAG_EVENT};
+use crate::logs::{resolve_event_for_export, LogRecord, Logs, OwnedParsedEvent, FLAG_EVENT};
 use crate::metrics::OwnedAttr;
 #[cfg(test)]
 use crate::metrics::{Kind, Point};
@@ -84,10 +84,12 @@ pub fn encode_metrics_json(
 }
 
 /// Builds an OTLP JSON logs payload.
+/// `logs` resolves [`crate::logs::FLAG_EVENT_REF`] bodies; expanded events parse from `body` alone.
 pub fn encode_logs_json(
     records: &[(LogRecord, &[u8])],
     resource_attrs: &[OwnedAttr],
     fallback_service: &str,
+    logs: Option<&Logs>,
 ) -> String {
     let mut out = String::with_capacity(256 + records.len() * 128);
     out.push_str(r#"{"resourceLogs":[{"resource":{"attributes":["#);
@@ -98,7 +100,7 @@ pub fn encode_logs_json(
             out.push(',');
         }
         if record.flags & FLAG_EVENT != 0 {
-            if let Some(event) = parse_event_body_ref(body) {
+            if let Some(event) = resolve_event_for_export(record.flags, body, logs) {
                 push_event_record(&mut out, record, &event);
                 continue;
             }
@@ -124,7 +126,7 @@ pub fn encode_logs_json(
     out
 }
 
-fn push_event_record(out: &mut String, record: &LogRecord, event: &crate::logs::ParsedEvent<'_>) {
+fn push_event_record(out: &mut String, record: &LogRecord, event: &OwnedParsedEvent) {
     let end = record.timestamp_unix_nanos;
     let start = event.start_unix_nanos;
     let duration = end.saturating_sub(start);
@@ -137,9 +139,9 @@ fn push_event_record(out: &mut String, record: &LogRecord, event: &crate::logs::
     out.push_str(r#","severityText":""#);
     out.push_str(severity_text(record.severity));
     out.push_str(r#"","eventName":""#);
-    push_json_string(out, event.name);
+    push_json_string(out, &event.name);
     out.push_str(r#"","body":{"stringValue":""#);
-    push_json_string(out, event.name);
+    push_json_string(out, &event.name);
     out.push_str(r#""},"attributes":[{"key":"unimetry.event.duration_ns","value":{"intValue":""#);
     out.push_str(&duration.to_string());
     out.push_str(r#""}}"#);
@@ -150,7 +152,7 @@ fn push_event_record(out: &mut String, record: &LogRecord, event: &crate::logs::
         match *kind {
             0 => {
                 out.push_str(r#""stringValue":""#);
-                push_json_string(out, text.unwrap_or(""));
+                push_json_string(out, text.as_deref().unwrap_or(""));
                 out.push('"');
             }
             1 => {
@@ -373,17 +375,17 @@ mod tests {
             ..LogRecord::default()
         };
         let body = b"hello";
-        let logs = encode_logs_json(&[(record, body.as_slice())], &[], "game");
+        let logs = encode_logs_json(&[(record, body.as_slice())], &[], "game", None);
         assert!(logs.contains("hello"));
         assert!(logs.contains("resourceLogs"));
     }
 
     #[test]
     fn encodes_an_event_log_record() {
-        use crate::logs::{Logs, LogConfig, FLAG_EVENT};
+        use crate::logs::{LogConfig, Logs, FLAG_EVENT};
         use crate::metrics::{Attr, AttrValue};
 
-        let logs = Logs::new(LogConfig {
+        let table = Logs::new(LogConfig {
             shards: 1,
             queue_per_shard: 4,
             max_message_bytes: 256,
@@ -399,15 +401,49 @@ mod tests {
             flags: FLAG_EVENT,
             ..LogRecord::default()
         };
-        logs.emit_event(0, &record, &name, 10, &attrs).unwrap();
+        table.emit_event(0, &record, &name, 10, &attrs).unwrap();
         let mut body = [0u8; 256];
-        let got = logs.pop(&mut body).unwrap();
+        let got = table.pop(&mut body).unwrap();
         let length = (got.body_len as usize).min(body.len());
-        let json = encode_logs_json(&[(got, &body[..length])], &[], "game");
+        let json = encode_logs_json(&[(got, &body[..length])], &[], "game", Some(&table));
         assert!(json.contains(r#""eventName":"quest.clear""#));
         assert!(json.contains(r#""timeUnixNano":"10""#));
         assert!(json.contains(r#""observedTimeUnixNano":"50""#));
         assert!(json.contains("unimetry.event.duration_ns"));
         assert!(json.contains(r#""stringValue":"eu""#));
+    }
+
+    #[test]
+    fn encodes_an_event_ref_log_record() {
+        use crate::logs::{LogConfig, Logs};
+        use crate::metrics::{Attr, AttrValue};
+
+        let table = Logs::new(LogConfig {
+            shards: 1,
+            queue_per_shard: 4,
+            max_message_bytes: 64,
+        });
+        let name_id = table.register_event_name("quest.clear").unwrap();
+        let attr_set = table
+            .register_event_attr_set(&[Attr {
+                key: "region",
+                value: AttrValue::Str("eu"),
+            }])
+            .unwrap();
+        let record = LogRecord {
+            severity: 9,
+            timestamp_unix_nanos: 50,
+            ..LogRecord::default()
+        };
+        table
+            .emit_event_ids(0, &record, name_id, 10, attr_set)
+            .unwrap();
+        let mut body = [0u8; 64];
+        let got = table.pop(&mut body).unwrap();
+        let length = (got.body_len as usize).min(body.len());
+        let json = encode_logs_json(&[(got, &body[..length])], &[], "game", Some(&table));
+        assert!(json.contains(r#""eventName":"quest.clear""#));
+        assert!(json.contains(r#""stringValue":"eu""#));
+        assert_eq!(got.body_len, 16);
     }
 }

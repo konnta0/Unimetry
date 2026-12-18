@@ -9,6 +9,12 @@ namespace Unimetry.Internal
         private static readonly object Gate = new object();
         private static readonly EventTag[] Items = new EventTag[MaxCount];
         private static int count;
+        private static int version;
+
+        /// <summary>
+        /// Bumps whenever the common attribute set changes. Hot paths cache UTF-8 encodings against this.
+        /// </summary>
+        public static int Version => version;
 
         public static void Set(string key, string value)
         {
@@ -89,6 +95,7 @@ namespace Unimetry.Internal
 
                     count--;
                     Items[count] = default;
+                    version++;
                     return;
                 }
             }
@@ -104,6 +111,30 @@ namespace Unimetry.Internal
                 }
 
                 count = 0;
+                version++;
+            }
+        }
+
+        /// <summary>
+        /// Copies every common tag into <paramref name="destination"/> starting at index 0.
+        /// Returns how many were written.
+        /// </summary>
+        public static int CopyAll(EventTag[] destination)
+        {
+            if (destination == null || destination.Length == 0)
+            {
+                return 0;
+            }
+
+            lock (Gate)
+            {
+                var copied = count < destination.Length ? count : destination.Length;
+                for (var index = 0; index < copied; index++)
+                {
+                    destination[index] = Items[index];
+                }
+
+                return copied;
             }
         }
 
@@ -178,6 +209,7 @@ namespace Unimetry.Internal
                     }
 
                     Items[index] = tag;
+                    version++;
                     return;
                 }
 
@@ -188,6 +220,7 @@ namespace Unimetry.Internal
 
                 Items[count] = tag;
                 count++;
+                version++;
             }
         }
 

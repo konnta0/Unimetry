@@ -7,7 +7,7 @@ A Unity project for checking that Unimetry works.
 ## Requirements
 
 - Unity **2021.3 LTS** or later
-- Local package reference: `Packages/manifest.json` → `"com.konnta0.unimetry": "file:../../Packages/com.konnta0.unimetry"`
+- Local package reference: `Packages/manifest.json` → `"com.konnta0.unimetry": "file:../../../Packages/com.konnta0.unimetry"`
 
 ## Open the project
 

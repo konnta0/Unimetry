@@ -536,9 +536,9 @@ fn drain_logs(
         .collect();
     let resource = engine.resource_attributes();
     let payload = if config.protobuf {
-        encode_logs_proto(&refs, &resource, &config.service_name)
+        encode_logs_proto(&refs, &resource, &config.service_name, Some(engine.logs()))
     } else {
-        encode_logs_json(&refs, &resource, &config.service_name).into_bytes()
+        encode_logs_json(&refs, &resource, &config.service_name, Some(engine.logs())).into_bytes()
     };
     let count = batch.len() as u64;
     dispatch(

@@ -37,6 +37,7 @@ namespace Unimetry.Tests
             RequireLibrary();
             NativeTraceContext.Clear();
             TraceContext.Clear();
+            NativeRecordBridge.Deactivate();
             NativeTelemetry.Shutdown();
         }
 
@@ -50,6 +51,7 @@ namespace Unimetry.Tests
 
             NativeTelemetry.SetSampler(NativeSamplerKind.AlwaysOn);
             NativeTelemetry.Shutdown();
+            NativeRecordBridge.Deactivate();
             NativeTraceContext.Clear();
             TraceContext.Clear();
         }

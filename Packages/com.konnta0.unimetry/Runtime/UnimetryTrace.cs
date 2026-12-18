@@ -13,6 +13,7 @@ namespace Unimetry
         /// Starts a gameplay span. Completing the returned object exports it through Native Core
         /// when Unimetry is initialized. Before initialization the span is local-only (not exported);
         /// a later child started after initialization does not parent to that local span.
+        /// Synchronous nesting uses a thread-static stack (allocation-free after warm-up).
         /// </summary>
         /// <param name="name">Span name, for example <c>match.load</c>.</param>
         /// <returns>A span that ends when disposed.</returns>
@@ -24,6 +25,49 @@ namespace Unimetry
             }
 
             return TraceContext.Start(name);
+        }
+
+        /// <summary>
+        /// Starts a span without reading or writing ambient context.
+        /// Prefer <see cref="Start"/> for ordinary nesting; use this on hot paths that pass parents explicitly.
+        /// </summary>
+        /// <param name="name">Span name, for example <c>match.load</c>.</param>
+        /// <returns>A span that ends when disposed.</returns>
+        public static UnimetrySpan StartExplicit(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return UnimetrySpan.Inactive;
+            }
+
+            return TraceContext.StartExplicit(name, 0, 0, 0, remote: false);
+        }
+
+        /// <summary>
+        /// Starts a span linked to <paramref name="parent"/> without ambient stack push/pop.
+        /// A null, inactive, or empty parent starts a new root (same as <see cref="StartExplicit(string)"/>).
+        /// </summary>
+        /// <param name="name">Span name, for example <c>asset.load</c>.</param>
+        /// <param name="parent">Parent span from a prior <see cref="Start"/> or <see cref="StartExplicit(string)"/> call.</param>
+        /// <returns>A span that ends when disposed.</returns>
+        public static UnimetrySpan StartExplicit(string name, UnimetrySpan parent)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return UnimetrySpan.Inactive;
+            }
+
+            if (parent == null || ReferenceEquals(parent, UnimetrySpan.Inactive) || parent.SpanIdValue == 0)
+            {
+                return TraceContext.StartExplicit(name, 0, 0, 0, remote: false);
+            }
+
+            return TraceContext.StartExplicit(
+                name,
+                parent.TraceHigh,
+                parent.TraceLow,
+                parent.SpanIdValue,
+                remote: false);
         }
 
         /// <summary>
@@ -44,7 +88,7 @@ namespace Unimetry
         /// <returns>A value such as <c>00-{trace}-{span}-01</c>, or empty.</returns>
         public static string FormatTraceParent(UnimetrySpan span)
         {
-            if (span == null || string.IsNullOrEmpty(span.TraceId) || string.IsNullOrEmpty(span.SpanId))
+            if (span == null || span.SpanIdValue == 0)
             {
                 return string.Empty;
             }
@@ -69,50 +113,179 @@ namespace Unimetry
     /// </summary>
     public sealed class UnimetrySpan : IDisposable
     {
-        private readonly long startUnixNano;
+        private long startUnixNano;
         private int disposed;
+        private ulong traceHigh;
+        private ulong traceLow;
+        private ulong spanId;
+        private ulong parentSpanId;
+        private string cachedTraceId;
+        private string cachedSpanId;
+        private string cachedParentSpanId;
+        private ResourceSnapshot resource;
+        private ulong nativeHandle;
+        private TraceContext.Frame ambientFrame;
+        private UnimetrySpan poolNext;
 
         internal UnimetrySpan(
             string name,
-            string traceId,
-            string spanId,
-            string parentSpanId,
+            ulong traceHigh,
+            ulong traceLow,
+            ulong spanId,
+            ulong parentSpanId,
             long startUnixNano,
-            ResourceSnapshot resource = null,
-            ulong nativeHandle = 0)
+            ResourceSnapshot resource,
+            ulong nativeHandle,
+            TraceContext.Frame ambientFrame)
         {
-            Name = name ?? string.Empty;
-            TraceId = traceId ?? string.Empty;
-            SpanId = spanId ?? string.Empty;
-            ParentSpanId = parentSpanId ?? string.Empty;
-            this.startUnixNano = startUnixNano;
-            Resource = resource;
-            NativeHandle = nativeHandle;
+            Reset(name, traceHigh, traceLow, spanId, parentSpanId, startUnixNano, resource, nativeHandle, ambientFrame);
         }
 
-        internal static UnimetrySpan Inactive { get; } = new UnimetrySpan(string.Empty, string.Empty, string.Empty, string.Empty, 0);
+        /// <summary>Legacy constructor kept for Inactive.</summary>
+        private UnimetrySpan()
+        {
+            Name = string.Empty;
+        }
 
-        internal ulong NativeHandle { get; }
+        internal static UnimetrySpan Inactive { get; } = new UnimetrySpan();
+
+        internal ulong NativeHandle => nativeHandle;
+
+        internal ulong TraceHigh => traceHigh;
+
+        internal ulong TraceLow => traceLow;
+
+        internal ulong SpanIdValue => spanId;
+
+        internal TraceContext.Frame AmbientFrame => ambientFrame;
+
+        internal UnimetrySpan PoolNext => poolNext;
 
         /// <summary>Span name.</summary>
-        public string Name { get; }
+        public string Name { get; private set; }
 
-        /// <summary>Hex-encoded 32-character trace identifier.</summary>
-        public string TraceId { get; }
+        /// <summary>Hex-encoded 32-character trace identifier. Formatted on first access.</summary>
+        public string TraceId
+        {
+            get
+            {
+                if (cachedTraceId != null)
+                {
+                    return cachedTraceId;
+                }
 
-        /// <summary>Hex-encoded 16-character span identifier.</summary>
-        public string SpanId { get; }
+                if ((traceHigh | traceLow) == 0)
+                {
+                    return string.Empty;
+                }
 
-        /// <summary>Parent span identifier. Empty when this span starts a new trace.</summary>
-        public string ParentSpanId { get; }
+                cachedTraceId = TraceContext.FormatTraceId(traceHigh, traceLow);
+                return cachedTraceId;
+            }
+        }
+
+        /// <summary>Hex-encoded 16-character span identifier. Formatted on first access.</summary>
+        public string SpanId
+        {
+            get
+            {
+                if (cachedSpanId != null)
+                {
+                    return cachedSpanId;
+                }
+
+                if (spanId == 0)
+                {
+                    return string.Empty;
+                }
+
+                cachedSpanId = TraceContext.FormatSpanId(spanId);
+                return cachedSpanId;
+            }
+        }
+
+        /// <summary>Parent span identifier. Empty when this span starts a new trace. Formatted on first access.</summary>
+        public string ParentSpanId
+        {
+            get
+            {
+                if (cachedParentSpanId != null)
+                {
+                    return cachedParentSpanId;
+                }
+
+                if (parentSpanId == 0)
+                {
+                    return string.Empty;
+                }
+
+                cachedParentSpanId = TraceContext.FormatSpanId(parentSpanId);
+                return cachedParentSpanId;
+            }
+        }
 
         internal long StartUnixNano => startUnixNano;
 
-        internal ResourceSnapshot Resource { get; }
+        internal ResourceSnapshot Resource => resource;
+
+        internal void Reset(
+            string name,
+            ulong newTraceHigh,
+            ulong newTraceLow,
+            ulong newSpanId,
+            ulong newParentSpanId,
+            long newStartUnixNano,
+            ResourceSnapshot newResource,
+            ulong newNativeHandle,
+            TraceContext.Frame frame)
+        {
+            Name = name ?? string.Empty;
+            traceHigh = newTraceHigh;
+            traceLow = newTraceLow;
+            spanId = newSpanId;
+            parentSpanId = newParentSpanId;
+            startUnixNano = newStartUnixNano;
+            resource = newResource;
+            nativeHandle = newNativeHandle;
+            ambientFrame = frame;
+            cachedTraceId = null;
+            cachedSpanId = null;
+            cachedParentSpanId = null;
+            poolNext = null;
+            Volatile.Write(ref disposed, 0);
+        }
+
+        internal void ClearAmbientFrame()
+        {
+            ambientFrame = null;
+        }
+
+        internal void PrepareForPool(UnimetrySpan next)
+        {
+            Name = string.Empty;
+            traceHigh = 0;
+            traceLow = 0;
+            spanId = 0;
+            parentSpanId = 0;
+            startUnixNano = 0;
+            resource = null;
+            nativeHandle = 0;
+            ambientFrame = null;
+            cachedTraceId = null;
+            cachedSpanId = null;
+            cachedParentSpanId = null;
+            poolNext = next;
+            Volatile.Write(ref disposed, 1);
+        }
 
         /// <summary>Ends the span and queues it for export.</summary>
         public void Dispose()
         {
+            if (ReferenceEquals(this, Inactive))
+            {
+                return;
+            }
+
             if (Interlocked.Exchange(ref disposed, 1) != 0)
             {
                 return;

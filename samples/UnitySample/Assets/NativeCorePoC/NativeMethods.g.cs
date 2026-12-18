@@ -207,6 +207,26 @@ namespace Unimetry.NativeCore
         internal static extern int unimetry_event_emit(LogRecordRaw* record, ushort* name_ptr, int name_len, ulong start_unix_nanos, AttrRaw* attributes, int attribute_count);
 
         /// <summary>
+        ///  Registers an event name as UTF-8 and returns a 1-based id. The text is copied before return.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_event_name_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_name_register(byte* name, int name_len, uint* out_id);
+
+        /// <summary>
+        ///  Registers a common attribute set and returns a 1-based id. An empty set returns `0`.
+        ///  Attributes use the same `AttrRaw` layout as metrics (max [`MAX_RAW_ATTRIBUTES`]).
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_event_attr_set", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_attr_set(AttrRaw* attributes, int attribute_count, uint* out_id);
+
+        /// <summary>
+        ///  Queues a finished event using registered name and attribute-set ids.
+        ///  `attr_set_id` of `0` means no attributes. `record.timestamp_unix_nanos` is the end time.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "unimetry_event_emit_ids", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_emit_ids(LogRecordRaw* record, uint name_id, ulong start_unix_nanos, uint attr_set_id);
+
+        /// <summary>
         ///  Queues a log record whose message is UTF-8. A zero timestamp means now.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "unimetry_log_emit_utf8", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

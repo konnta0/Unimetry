@@ -100,5 +100,45 @@ namespace Unimetry.Tests
                 NativeCoreHost.Shutdown();
             }
         }
+
+        [Test]
+        public void StartExplicit_LinksParentWithoutAmbient()
+        {
+            if (!NativeCoreHost.TryInitialize(out _))
+            {
+                Assert.Ignore("Native core is unavailable.");
+            }
+
+            try
+            {
+                TraceContext.Configure();
+                using (var ambient = UnimetryTrace.Start("ambient.root"))
+                using (var parent = UnimetryTrace.StartExplicit("explicit.parent"))
+                using (var child = UnimetryTrace.StartExplicit("explicit.child", parent))
+                {
+                    Assert.AreNotEqual(0UL, parent.NativeHandle);
+                    Assert.AreNotEqual(0UL, child.NativeHandle);
+                    Assert.AreEqual(parent.TraceId, child.TraceId);
+                    Assert.AreEqual(parent.SpanId, child.ParentSpanId);
+
+                    var traceId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+                    var parentId = string.Empty;
+                    TraceContext.ApplyToError(ref traceId, ref parentId);
+                    Assert.AreEqual(ambient.TraceId, traceId);
+                    Assert.AreEqual(ambient.SpanId, parentId);
+
+                    using (var ambientChild = UnimetryTrace.Start("ambient.child"))
+                    {
+                        Assert.AreEqual(ambient.TraceId, ambientChild.TraceId);
+                        Assert.AreEqual(ambient.SpanId, ambientChild.ParentSpanId);
+                    }
+                }
+            }
+            finally
+            {
+                TraceContext.Clear();
+                NativeCoreHost.Shutdown();
+            }
+        }
     }
 }

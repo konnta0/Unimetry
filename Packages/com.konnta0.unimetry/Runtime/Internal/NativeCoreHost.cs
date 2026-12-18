@@ -244,9 +244,10 @@ namespace Unimetry.Internal
         {
             lock (Gate)
             {
-                if (!initialized)
+                EnsureProbed();
+                if (!available)
                 {
-                    reason = "native core not initialized";
+                    reason = lastReason;
                     return false;
                 }
 
@@ -269,6 +270,12 @@ namespace Unimetry.Internal
                             keyBytes.Length,
                             valueBytes.Length == 0 ? null : valuePtr,
                             valueBytes.Length);
+                        if (code == NativeCoreFfi.ErrState)
+                        {
+                            reason = "native core not initialized";
+                            return false;
+                        }
+
                         if (code != NativeCoreFfi.Ok)
                         {
                             reason = "unimetry_baggage_set returned " + code;

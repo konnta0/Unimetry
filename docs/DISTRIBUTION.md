@@ -21,7 +21,7 @@ Git installs must use `?path=/Packages/com.konnta0.unimetry` (root is no longer 
 | --- | --- | --- |
 | `libunimetry_core` (dylib/so/a/dll) | UPM `Packages/com.konnta0.unimetry/Plugins/{macOS,Windows,iOS,Android}` via `native/core/package-plugins.sh` | Host binary required for validate-package; CI release uploads multi-OS artifacts |
 | Crash helper (`libunimetry_crash`) | UPM `Packages/com.konnta0.unimetry/Plugins/{macOS,iOS,Android}` | Shipped (unrelated to telemetry core) |
-| C ABI | `native/core/src/ffi.rs` (ABI 9) | Shipping `NativeCoreHost` / bridges |
+| C ABI | `native/core/src/ffi.rs` (ABI 10) | Shipping `NativeCoreHost` / bridges |
 
 **Product shape:** `UnimetryOptions.Enabled` / `UnimetrySettings.Enabled` plus `UnimetryClient.IsInitialized` / `IsTelemetryActive` / `DisableReason`. Historical `TelemetryBackend` remains only as a hidden serialized field for Unity asset migration (0/1 → enabled, 2 → disabled).
 
@@ -67,16 +67,16 @@ Serialized settings migration (once): Backend `0`/`1` → `Enabled = true`; Back
 | Editor / players without the plugin | Enabled → NoOp + reason |
 | BUILD-ONLY targets | Cross-compile ≠ device verification (`docs/QUALITY.md`) |
 
-## Package size (host measurement 2026-12-17, ABI 9)
+## Package size (host measurement 2026-12-18, ABI 10; macOS rebuilt locally — other OS plugins still need `--cross` packaging)
 
 | Binary | Size |
 | --- | --- |
-| `Plugins/macOS/libunimetry_core.dylib` | 948 448 bytes |
-| `Plugins/iOS/libunimetry_core.a` | 6 568 168 bytes |
-| `Plugins/Android/libs/arm64-v8a/libunimetry_core.so` | 1 375 224 bytes |
-| `Plugins/Android/libs/armeabi-v7a/libunimetry_core.so` | 941 656 bytes |
-| `Plugins/Android/libs/x86_64/libunimetry_core.so` | 1 374 880 bytes |
-| `Plugins/Windows/unimetry_core.dll` | 1 257 984 bytes |
+| `Plugins/macOS/libunimetry_core.dylib` | 965 088 bytes |
+| `Plugins/iOS/libunimetry_core.a` | 6 597 768 bytes |
+| `Plugins/Android/libs/arm64-v8a/libunimetry_core.so` | 1 396 936 bytes |
+| `Plugins/Android/libs/armeabi-v7a/libunimetry_core.so` | 960 160 bytes |
+| `Plugins/Android/libs/x86_64/libunimetry_core.so` | 1 397 704 bytes |
+| `Plugins/Windows/unimetry_core.dll` | 1 279 488 bytes |
 
 Install with `native/core/package-plugins.sh --build` (host) or `--cross` after `platform/check.sh` (adds iOS/Android when those targets exist).
 

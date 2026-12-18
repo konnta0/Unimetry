@@ -4,6 +4,25 @@ Notable changes to Unimetry are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-18
+
+### Added
+
+- `UnimetryTrace.StartExplicit` / `StartExplicit(name, parent)` for hot paths that pass parents explicitly and skip ambient stack push/pop. Default `Start` keeps ambient nesting unchanged.
+- Native Core ABI 10: `unimetry_event_name_register`, `unimetry_event_attr_set`, and `unimetry_event_emit_ids` intern event names and common attribute sets so repeated `UnimetryEvent.Write` / `SetAttribute` recording avoids per-call UTF-16 name conversion and attribute re-validation. Existing `unimetry_event_emit` remains for variable-tag handle completion.
+
+### Fixed
+
+- `traceparent` flags must be two hex digits; headers such as `...-0g` are rejected.
+- Local-only (pre-Configure) spans keep nesting with each other; only a Native child skips a local-only parent so it never references an unexported span.
+- `NativeRecordBridge.Activate` refreshes cached span/event/series ids every time, and `UnimetryTrace.SetBaggage` reaches Native Core even when the native host flag was not set by `TryInitialize`.
+
+### Changed
+
+- `NativeRecordBridge` point events register names and the current `EventAttributes` set once, then record by numeric ids. Metric dynamic attribute recording caches series ids; UTF-8/tag scratch buffers avoid per-call heap growth on warm paths.
+- `UnimetryTrace.Start` uses a thread-static ambient stack and pooled frames/spans (no `AsyncLocal` on the default path). Span ids stay binary until `TraceId` / `SpanId` / `FormatTraceParent` need hex.
+- Native `emit_event_ids` writes a fixed 16-byte id reference (`FLAG_EVENT_REF`) instead of copying UTF-8 name/attrs into the log arena; the export worker resolves ids when encoding OTLP. Variable-tag `emit_event` stays expanded.
+
 ## [0.14.2] - 2026-12-17
 
 ### Fixed
@@ -108,7 +127,8 @@ Notable changes to Unimetry are documented in this file.
 
 - Added `UnimetryOptions.CaptureBuiltInMetrics` and the matching `UnimetrySettings` field. It defaults to enabled; disabling it stops and omits the built-in FPS, managed memory, and startup gauges without disabling application metrics.
 
-[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.2...HEAD
+[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.3...HEAD
+[0.14.3]: https://github.com/konnta0/Unimetry/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/konnta0/Unimetry/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/konnta0/Unimetry/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/konnta0/Unimetry/compare/v0.13.0...v0.14.0

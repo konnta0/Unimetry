@@ -446,6 +446,33 @@ impl Engine {
             .emit_event(self.shard(), &stamped, name, start_unix_nanos, attributes)
     }
 
+    /// Registers an event name (UTF-8) and returns a 1-based id.
+    pub fn event_name_register(&self, name: &str) -> Result<u32, i32> {
+        self.require_running()?;
+        self.logs.register_event_name(name)
+    }
+
+    /// Registers a common attribute set and returns a 1-based id (`0` for empty).
+    pub fn event_attr_set_register(&self, attributes: &[Attr]) -> Result<u32, i32> {
+        self.require_running()?;
+        self.logs.register_event_attr_set(attributes)
+    }
+
+    /// Queues a finished event using registered name and attribute-set ids.
+    pub fn event_emit_ids(
+        &self,
+        record: &LogRecord,
+        name_id: u32,
+        start_unix_nanos: u64,
+        attr_set_id: u32,
+    ) -> Result<(), i32> {
+        self.require_running()?;
+        crate::logs::validate_severity(record.severity)?;
+        let stamped = self.stamp(record);
+        self.logs
+            .emit_event_ids(self.shard(), &stamped, name_id, start_unix_nanos, attr_set_id)
+    }
+
     fn stamp(&self, record: &LogRecord) -> LogRecord {
         let mut stamped = *record;
         if stamped.timestamp_unix_nanos == 0 {

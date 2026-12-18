@@ -7,7 +7,7 @@ Unimetry の動作確認用 Unity プロジェクトです。
 ## 前提
 
 - Unity **2021.3 LTS** 以降
-- ローカル package 参照: `Packages/manifest.json` → `"com.konnta0.unimetry": "file:../../Packages/com.konnta0.unimetry"`
+- ローカル package 参照: `Packages/manifest.json` → `"com.konnta0.unimetry": "file:../../../Packages/com.konnta0.unimetry"`
 
 ## 開き方
 

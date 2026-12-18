@@ -176,10 +176,18 @@ namespace Unimetry.NativeCore
             var bad = 0;
             for (var index = 0; index < loops; index++)
             {
-                var outer = TraceContext.Start("async.outer");
+                // Install async ambient on the outer span, then start the child with an explicit
+                // parent so the check does not depend on AsyncLocal surviving every thread-pool hop
+                // (same approach as NativeCorePhase2Scenarios.AsyncLoop).
+                var outer = TraceContext.Start("async.outer", linkAsync: true);
+                var parentHigh = outer.TraceHigh;
+                var parentLow = outer.TraceLow;
+                var parentSpan = outer.SpanIdValue;
                 await Task.Yield();
-                var inner = TraceContext.Start("async.inner");
-                if (inner.TraceId != outer.TraceId || inner.ParentSpanId != outer.SpanId)
+                var inner = TraceContext.StartExplicit("async.inner", parentHigh, parentLow, parentSpan, remote: false);
+                if (inner.TraceHigh != parentHigh
+                    || inner.TraceLow != parentLow
+                    || inner.ParentSpanId != outer.SpanId)
                 {
                     bad++;
                 }

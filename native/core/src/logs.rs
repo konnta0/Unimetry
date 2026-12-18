@@ -6,11 +6,18 @@
 //! nothing the caller passed is kept and memory use is `shards * queue * record_size` by
 //! construction. A full queue drops the new record and counts it. The caller never waits.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::metrics::{OwnedAttr, OwnedValue};
 use crate::shard::Padded;
 use crate::{ERR_ARGUMENT, ERR_FULL};
+
+/// Bound for interned event names (same order as default max span names).
+const MAX_EVENT_NAMES: usize = 1024;
+/// Bound for interned common attribute sets used by point events.
+const MAX_EVENT_ATTR_SETS: usize = 256;
 
 /// Retries of the queue claim before a record is dropped. See `spans.rs`.
 const MAX_RESERVE_ATTEMPTS: usize = 16;
@@ -20,6 +27,9 @@ pub const MAX_MESSAGE_BYTES_LIMIT: usize = 4096;
 pub const FLAG_TRUNCATED: u32 = 1;
 /// Body carries a finished Unimetry event (start time + name + optional attributes).
 pub const FLAG_EVENT: u32 = 2;
+/// With [`FLAG_EVENT`]: body is `start_unix_nanos (u64 LE) || name_id (u32 LE) || attr_set_id (u32 LE)`.
+/// Resolve through [`Logs::resolve_event`] at export time. Without this bit the body is expanded UTF-8.
+pub const FLAG_EVENT_REF: u32 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LogConfig {
@@ -64,6 +74,13 @@ pub struct Logs {
     shard_mask: usize,
     max_bytes: usize,
     consumer: Mutex<usize>,
+    names: Mutex<(Vec<Arc<[u8]>>, HashMap<String, u32>)>,
+    name_count: AtomicU32,
+    max_names: usize,
+    /// Equality key plus arena-ready `attr_count || attrs` bytes (after the name NUL).
+    attr_sets: Mutex<Vec<(Vec<OwnedAttr>, Arc<[u8]>)>>,
+    attr_set_count: AtomicU32,
+    max_attr_sets: usize,
 }
 
 impl Logs {
@@ -97,6 +114,12 @@ impl Logs {
             shard_mask: config.shards - 1,
             max_bytes: config.max_message_bytes,
             consumer: Mutex::new(0),
+            names: Mutex::new((Vec::new(), HashMap::new())),
+            name_count: AtomicU32::new(0),
+            max_names: MAX_EVENT_NAMES,
+            attr_sets: Mutex::new(Vec::new()),
+            attr_set_count: AtomicU32::new(0),
+            max_attr_sets: MAX_EVENT_ATTR_SETS,
         }
     }
 
@@ -118,6 +141,83 @@ impl Logs {
             shard.dropped.store(0, Ordering::Relaxed);
             shard.truncated.store(0, Ordering::Relaxed);
         }
+        {
+            let mut names = lock(&self.names);
+            names.0.clear();
+            names.1.clear();
+            self.name_count.store(0, Ordering::Release);
+        }
+        {
+            let mut sets = lock(&self.attr_sets);
+            sets.clear();
+            self.attr_set_count.store(0, Ordering::Release);
+        }
+    }
+
+    /// Registers an event name and returns a 1-based id. The text is copied before return.
+    pub fn register_event_name(&self, name: &str) -> Result<u32, i32> {
+        if name.trim().is_empty() {
+            return Err(ERR_ARGUMENT);
+        }
+        let mut names = lock(&self.names);
+        if let Some(&id) = names.1.get(name) {
+            return Ok(id);
+        }
+        if names.0.len() >= self.max_names {
+            return Err(ERR_FULL);
+        }
+        names.0.push(Arc::from(name.as_bytes()));
+        let id = names.0.len() as u32;
+        names.1.insert(name.to_owned(), id);
+        self.name_count.store(id, Ordering::Release);
+        Ok(id)
+    }
+
+    /// Registers a common attribute set and returns a 1-based id. An empty set returns `0`
+    /// without allocating a slot (emit treats `0` as no attributes).
+    pub fn register_event_attr_set(&self, attributes: &[crate::metrics::Attr<'_>]) -> Result<u32, i32> {
+        if attributes.is_empty() {
+            return Ok(0);
+        }
+        if attributes.len() > 255 {
+            return Err(ERR_ARGUMENT);
+        }
+        let owned: Vec<OwnedAttr> = attributes
+            .iter()
+            .map(|attr| OwnedAttr {
+                key: attr.key.to_owned(),
+                value: match attr.value {
+                    crate::metrics::AttrValue::Str(text) => OwnedValue::Str(text.to_owned()),
+                    crate::metrics::AttrValue::Int(number) => OwnedValue::Int(number),
+                    crate::metrics::AttrValue::Double(number) => OwnedValue::Double(number),
+                    crate::metrics::AttrValue::Bool(flag) => OwnedValue::Bool(flag),
+                },
+            })
+            .collect();
+        let packed: Arc<[u8]> = pack_event_attrs(&owned).into();
+        let mut sets = lock(&self.attr_sets);
+        for (index, (existing, _)) in sets.iter().enumerate() {
+            if existing == &owned {
+                return Ok((index + 1) as u32);
+            }
+        }
+        if sets.len() >= self.max_attr_sets {
+            return Err(ERR_FULL);
+        }
+        sets.push((owned, packed));
+        let id = sets.len() as u32;
+        self.attr_set_count.store(id, Ordering::Release);
+        Ok(id)
+    }
+
+    #[inline]
+    fn event_name_is_registered(&self, id: u32) -> bool {
+        id != 0 && id <= self.name_count.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    fn event_attr_set_is_registered(&self, id: u32) -> bool {
+        id == 0 || id <= self.attr_set_count.load(Ordering::Acquire)
     }
 
     /// Stores a UTF-8 message. Preserves `record.flags` (for example [`FLAG_EVENT`]);
@@ -184,10 +284,7 @@ impl Logs {
         let body = base + HEADER_WORDS;
         let mut written = 0usize;
         let mut flags = FLAG_EVENT | (record.flags & !FLAG_TRUNCATED & !FLAG_EVENT);
-        let mut scratch = [0u8; 8];
-        scratch.copy_from_slice(&start_unix_nanos.to_le_bytes());
-        if !write_bytes(log, body, &mut written, self.max_bytes, &scratch) {
-            flags |= FLAG_TRUNCATED;
+        if !write_event_prefix(log, body, &mut written, self.max_bytes, start_unix_nanos, &mut flags) {
             log.publish(base, position, record, written as u32, flags);
             return Ok(());
         }
@@ -195,52 +292,110 @@ impl Logs {
             log.publish(base, position, record, written as u32, flags);
             return Ok(());
         }
-        if written >= self.max_bytes || !write_bytes(log, body, &mut written, self.max_bytes, &[0u8]) {
-            flags |= FLAG_TRUNCATED;
+        if !write_event_name_terminator(log, body, &mut written, self.max_bytes, &mut flags) {
             log.publish(base, position, record, written as u32, flags);
             return Ok(());
         }
-        let count = attributes.len().min(255) as u8;
-        if !write_bytes(log, body, &mut written, self.max_bytes, &[count]) {
-            flags |= FLAG_TRUNCATED;
-            log.publish(base, position, record, written as u32, flags);
-            return Ok(());
+        write_event_attrs_borrowed(
+            log,
+            body,
+            &mut written,
+            self.max_bytes,
+            attributes,
+            &mut flags,
+        );
+        log.publish(base, position, record, written as u32, flags);
+        Ok(())
+    }
+
+    /// Queues a finished event using registered name and attribute-set ids.
+    /// Body is a fixed 16-byte reference (`FLAG_EVENT` | [`FLAG_EVENT_REF`]); export resolves ids.
+    /// `attr_set_id` of `0` means no attributes.
+    pub fn emit_event_ids(
+        &self,
+        shard: usize,
+        record: &LogRecord,
+        name_id: u32,
+        start_unix_nanos: u64,
+        attr_set_id: u32,
+    ) -> Result<(), i32> {
+        if !self.event_name_is_registered(name_id) || !self.event_attr_set_is_registered(attr_set_id)
+        {
+            return Err(ERR_ARGUMENT);
         }
-        for attr in attributes.iter().take(count as usize) {
-            let (kind, text, bits) = match attr.value {
-                crate::metrics::AttrValue::Str(value) => (0u8, Some(value.as_bytes()), 0u64),
-                crate::metrics::AttrValue::Int(value) => (1u8, None, value as u64),
-                crate::metrics::AttrValue::Double(value) => (2u8, None, value.to_bits()),
-                crate::metrics::AttrValue::Bool(value) => (3u8, None, if value { 1 } else { 0 }),
-            };
-            if !write_bytes(log, body, &mut written, self.max_bytes, &[kind]) {
-                flags |= FLAG_TRUNCATED;
-                break;
+        let log = &self.shards[shard & self.shard_mask].0;
+        let (base, position) = match log.reserve() {
+            Some(slot) => slot,
+            None => {
+                log.dropped.fetch_add(1, Ordering::Relaxed);
+                return Err(ERR_FULL);
             }
-            let key = attr.key.as_bytes();
-            let key_len = (key.len().min(u16::MAX as usize)) as u16;
-            if !write_bytes(log, body, &mut written, self.max_bytes, &key_len.to_le_bytes())
-                || !write_bytes(log, body, &mut written, self.max_bytes, &key[..key_len as usize])
-            {
-                flags |= FLAG_TRUNCATED;
-                break;
-            }
-            if kind == 0 {
-                let value = text.unwrap_or(&[]);
-                let text_len = (value.len().min(u16::MAX as usize)) as u16;
-                if !write_bytes(log, body, &mut written, self.max_bytes, &text_len.to_le_bytes())
-                    || !write_bytes(log, body, &mut written, self.max_bytes, &value[..text_len as usize])
-                {
-                    flags |= FLAG_TRUNCATED;
-                    break;
-                }
-            } else if !write_bytes(log, body, &mut written, self.max_bytes, &bits.to_le_bytes()) {
-                flags |= FLAG_TRUNCATED;
-                break;
-            }
+        };
+        let body = base + HEADER_WORDS;
+        let mut written = 0usize;
+        let mut flags =
+            FLAG_EVENT | FLAG_EVENT_REF | (record.flags & !FLAG_TRUNCATED & !FLAG_EVENT & !FLAG_EVENT_REF);
+        let mut scratch = [0u8; 16];
+        scratch[..8].copy_from_slice(&start_unix_nanos.to_le_bytes());
+        scratch[8..12].copy_from_slice(&name_id.to_le_bytes());
+        scratch[12..16].copy_from_slice(&attr_set_id.to_le_bytes());
+        if self.max_bytes < 16 || !write_bytes(log, body, &mut written, self.max_bytes, &scratch) {
+            flags |= FLAG_TRUNCATED;
+            written = written.min(self.max_bytes);
         }
         log.publish(base, position, record, written as u32, flags);
         Ok(())
+    }
+
+    /// Resolves an event body for export. Handles expanded [`FLAG_EVENT`] and id-ref [`FLAG_EVENT_REF`].
+    pub fn resolve_event(&self, flags: u32, body: &[u8]) -> Option<OwnedParsedEvent> {
+        if flags & FLAG_EVENT == 0 {
+            return None;
+        }
+        if flags & FLAG_EVENT_REF != 0 {
+            return self.resolve_event_ref(body);
+        }
+        parse_event_body_ref(body).map(OwnedParsedEvent::from_borrowed)
+    }
+
+    fn resolve_event_ref(&self, body: &[u8]) -> Option<OwnedParsedEvent> {
+        if body.len() < 16 {
+            return None;
+        }
+        let mut start_bytes = [0u8; 8];
+        start_bytes.copy_from_slice(&body[..8]);
+        let start_unix_nanos = u64::from_le_bytes(start_bytes);
+        let name_id = u32::from_le_bytes([body[8], body[9], body[10], body[11]]);
+        let attr_set_id = u32::from_le_bytes([body[12], body[13], body[14], body[15]]);
+        if !self.event_name_is_registered(name_id) || !self.event_attr_set_is_registered(attr_set_id)
+        {
+            return None;
+        }
+        let name = {
+            let names = lock(&self.names);
+            let bytes = names.0.get((name_id as usize).wrapping_sub(1))?;
+            std::str::from_utf8(bytes).ok()?.to_owned()
+        };
+        let attributes = if attr_set_id == 0 {
+            Vec::new()
+        } else {
+            let sets = lock(&self.attr_sets);
+            let (owned, _) = sets.get((attr_set_id as usize).wrapping_sub(1))?;
+            owned
+                .iter()
+                .map(|attr| match &attr.value {
+                    OwnedValue::Str(value) => (0u32, attr.key.clone(), Some(value.clone()), 0u64),
+                    OwnedValue::Int(value) => (1u32, attr.key.clone(), None, *value as u64),
+                    OwnedValue::Double(value) => (2u32, attr.key.clone(), None, value.to_bits()),
+                    OwnedValue::Bool(value) => (3u32, attr.key.clone(), None, if *value { 1 } else { 0 }),
+                })
+                .collect()
+        };
+        Some(OwnedParsedEvent {
+            start_unix_nanos,
+            name,
+            attributes,
+        })
     }
 
     /// Stores a message given as UTF-16, the way .NET strings are laid out. The conversion
@@ -422,6 +577,122 @@ pub fn validate_severity(severity: u32) -> Result<(), i32> {
     }
 }
 
+fn write_event_prefix(
+    log: &LogShard,
+    body: usize,
+    written: &mut usize,
+    max_bytes: usize,
+    start_unix_nanos: u64,
+    flags: &mut u32,
+) -> bool {
+    let mut scratch = [0u8; 8];
+    scratch.copy_from_slice(&start_unix_nanos.to_le_bytes());
+    if !write_bytes(log, body, written, max_bytes, &scratch) {
+        *flags |= FLAG_TRUNCATED;
+        return false;
+    }
+    true
+}
+
+fn write_event_name_terminator(
+    log: &LogShard,
+    body: usize,
+    written: &mut usize,
+    max_bytes: usize,
+    flags: &mut u32,
+) -> bool {
+    if *written >= max_bytes || !write_bytes(log, body, written, max_bytes, &[0u8]) {
+        *flags |= FLAG_TRUNCATED;
+        return false;
+    }
+    true
+}
+
+fn write_event_attrs_borrowed(
+    log: &LogShard,
+    body: usize,
+    written: &mut usize,
+    max_bytes: usize,
+    attributes: &[crate::metrics::Attr<'_>],
+    flags: &mut u32,
+) {
+    let count = attributes.len().min(255) as u8;
+    if !write_bytes(log, body, written, max_bytes, &[count]) {
+        *flags |= FLAG_TRUNCATED;
+        return;
+    }
+    for attr in attributes.iter().take(count as usize) {
+        let (kind, text, bits) = match attr.value {
+            crate::metrics::AttrValue::Str(value) => (0u8, Some(value.as_bytes()), 0u64),
+            crate::metrics::AttrValue::Int(value) => (1u8, None, value as u64),
+            crate::metrics::AttrValue::Double(value) => (2u8, None, value.to_bits()),
+            crate::metrics::AttrValue::Bool(value) => (3u8, None, if value { 1 } else { 0 }),
+        };
+        if !write_one_event_attr(log, body, written, max_bytes, kind, attr.key.as_bytes(), text, bits)
+        {
+            *flags |= FLAG_TRUNCATED;
+            return;
+        }
+    }
+}
+
+fn pack_event_attrs(attributes: &[OwnedAttr]) -> Vec<u8> {
+    let count = attributes.len().min(255) as u8;
+    let mut out = Vec::with_capacity(64);
+    out.push(count);
+    for attr in attributes.iter().take(count as usize) {
+        let (kind, text, bits) = match &attr.value {
+            OwnedValue::Str(value) => (0u8, Some(value.as_bytes()), 0u64),
+            OwnedValue::Int(value) => (1u8, None, *value as u64),
+            OwnedValue::Double(value) => (2u8, None, value.to_bits()),
+            OwnedValue::Bool(value) => (3u8, None, if *value { 1 } else { 0 }),
+        };
+        out.push(kind);
+        let key = attr.key.as_bytes();
+        let key_len = (key.len().min(u16::MAX as usize)) as u16;
+        out.extend_from_slice(&key_len.to_le_bytes());
+        out.extend_from_slice(&key[..key_len as usize]);
+        if kind == 0 {
+            let value = text.unwrap_or(&[]);
+            let text_len = (value.len().min(u16::MAX as usize)) as u16;
+            out.extend_from_slice(&text_len.to_le_bytes());
+            out.extend_from_slice(&value[..text_len as usize]);
+        } else {
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn write_one_event_attr(
+    log: &LogShard,
+    body: usize,
+    written: &mut usize,
+    max_bytes: usize,
+    kind: u8,
+    key: &[u8],
+    text: Option<&[u8]>,
+    bits: u64,
+) -> bool {
+    if !write_bytes(log, body, written, max_bytes, &[kind]) {
+        return false;
+    }
+    let key_len = (key.len().min(u16::MAX as usize)) as u16;
+    if !write_bytes(log, body, written, max_bytes, &key_len.to_le_bytes())
+        || !write_bytes(log, body, written, max_bytes, &key[..key_len as usize])
+    {
+        return false;
+    }
+    if kind == 0 {
+        let value = text.unwrap_or(&[]);
+        let text_len = (value.len().min(u16::MAX as usize)) as u16;
+        write_bytes(log, body, written, max_bytes, &text_len.to_le_bytes())
+            && write_bytes(log, body, written, max_bytes, &value[..text_len as usize])
+    } else {
+        write_bytes(log, body, written, max_bytes, &bits.to_le_bytes())
+    }
+}
+
 fn write_bytes(
     log: &LogShard,
     body: usize,
@@ -482,14 +753,53 @@ fn write_utf16_as_utf8(
     true
 }
 
-/// Decoded event payload for OTLP JSON.
+/// Decoded event payload for OTLP JSON (borrows the expanded arena body).
 pub struct ParsedEvent<'a> {
     pub start_unix_nanos: u64,
     pub name: &'a str,
     pub attributes: Vec<(u32, &'a str, Option<&'a str>, u64)>,
 }
 
-/// Parses an event body produced by [`Logs::emit_event`]. Attribute strings borrow from `body`.
+/// Owned event payload after resolving id-ref or copying an expanded body.
+pub struct OwnedParsedEvent {
+    pub start_unix_nanos: u64,
+    pub name: String,
+    pub attributes: Vec<(u32, String, Option<String>, u64)>,
+}
+
+impl OwnedParsedEvent {
+    fn from_borrowed(event: ParsedEvent<'_>) -> OwnedParsedEvent {
+        OwnedParsedEvent {
+            start_unix_nanos: event.start_unix_nanos,
+            name: event.name.to_owned(),
+            attributes: event
+                .attributes
+                .into_iter()
+                .map(|(kind, key, text, bits)| (kind, key.to_owned(), text.map(str::to_owned), bits))
+                .collect(),
+        }
+    }
+}
+
+/// Resolves an event for export. Pass `logs` when bodies may use [`FLAG_EVENT_REF`].
+pub fn resolve_event_for_export(
+    flags: u32,
+    body: &[u8],
+    logs: Option<&Logs>,
+) -> Option<OwnedParsedEvent> {
+    if flags & FLAG_EVENT == 0 {
+        return None;
+    }
+    if let Some(table) = logs {
+        return table.resolve_event(flags, body);
+    }
+    if flags & FLAG_EVENT_REF != 0 {
+        return None;
+    }
+    parse_event_body_ref(body).map(OwnedParsedEvent::from_borrowed)
+}
+
+/// Parses an expanded event body produced by [`Logs::emit_event`]. Attribute strings borrow from `body`.
 pub fn parse_event_body_ref(body: &[u8]) -> Option<ParsedEvent<'_>> {
     if body.len() < 8 {
         return None;
@@ -744,6 +1054,66 @@ mod tests {
         assert_eq!(parsed.attributes[3].0, 2);
         assert_eq!(parsed.attributes[3].1, "ratio");
         assert_eq!(f64::from_bits(parsed.attributes[3].3), 1.5);
+    }
+
+    #[test]
+    fn event_ids_resolve_like_utf16_emit() {
+        use crate::metrics::{Attr, AttrValue};
+        let l = logs(1, 4, 256);
+        let name_id = l.register_event_name("match.load").unwrap();
+        let attrs = [
+            Attr {
+                key: "mode",
+                value: AttrValue::Str("ranked"),
+            },
+            Attr {
+                key: "ok",
+                value: AttrValue::Bool(true),
+            },
+        ];
+        let attr_set = l.register_event_attr_set(&attrs).unwrap();
+        assert_eq!(l.register_event_attr_set(&attrs).unwrap(), attr_set);
+        let mut record = record(9);
+        record.timestamp_unix_nanos = 200;
+        l.emit_event_ids(0, &record, name_id, 100, attr_set).unwrap();
+        let mut body = [0u8; 256];
+        let got = l.pop(&mut body).unwrap();
+        assert_eq!(got.flags & FLAG_EVENT, FLAG_EVENT);
+        assert_eq!(got.flags & FLAG_EVENT_REF, FLAG_EVENT_REF);
+        assert_eq!(got.body_len, 16);
+        let length = (got.body_len as usize).min(body.len());
+        let parsed = l.resolve_event(got.flags, &body[..length]).unwrap();
+        assert_eq!(parsed.start_unix_nanos, 100);
+        assert_eq!(parsed.name, "match.load");
+        assert_eq!(parsed.attributes.len(), 2);
+        assert_eq!(
+            parsed.attributes[0],
+            (0, "mode".into(), Some("ranked".into()), 0)
+        );
+        assert_eq!(parsed.attributes[1], (3, "ok".into(), None, 1));
+        assert_eq!(l.register_event_attr_set(&[]).unwrap(), 0);
+        l.emit_event_ids(0, &record, name_id, 50, 0).unwrap();
+        let got = l.pop(&mut body).unwrap();
+        let length = (got.body_len as usize).min(body.len());
+        let parsed = l.resolve_event(got.flags, &body[..length]).unwrap();
+        assert_eq!(parsed.attributes.len(), 0);
+        assert_eq!(parsed.start_unix_nanos, 50);
+    }
+
+    #[test]
+    fn event_ids_emit_does_not_allocate_on_warm_path() {
+        let l = logs(1, 8, 64);
+        let name_id = l.register_event_name("warm").unwrap();
+        let record = record(9);
+        let mut drain = [0u8; 64];
+        l.emit_event_ids(0, &record, name_id, 1, 0).unwrap();
+        let _ = l.pop(&mut drain);
+        let before = thread_allocation_count();
+        for n in 0..64u64 {
+            l.emit_event_ids(0, &record, name_id, n, 0).unwrap();
+            let _ = l.pop(&mut drain);
+        }
+        assert_eq!(crate::alloc::thread_allocation_count(), before);
     }
 
     #[test]

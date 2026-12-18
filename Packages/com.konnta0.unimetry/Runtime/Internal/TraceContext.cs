@@ -1,21 +1,44 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Unimetry.Internal
 {
+    /// <summary>
+    /// Ambient W3C trace context for gameplay spans.
+    /// Default nesting uses a thread-static stack and frame pool (no <see cref="AsyncLocal{T}"/>).
+    /// </summary>
     internal static class TraceContext
     {
         private const int MaxBaggage = 8;
         private const int MaxBaggageKeyLength = 64;
         private const int MaxBaggageValueLength = 128;
+        private const int MaxPooledFrames = 64;
+        private const int MaxPooledSpans = 64;
 
-        private static readonly AsyncLocal<Frame> Slot = new AsyncLocal<Frame>();
+        private static readonly AsyncLocal<Frame> AsyncSlot = new AsyncLocal<Frame>();
         private static readonly object BaggageGate = new object();
         private static readonly List<KeyValuePair<string, string>> BaggageItems = new List<KeyValuePair<string, string>>(MaxBaggage);
         private static Func<ResourceSnapshot> resourceProvider;
         private static volatile bool recording;
+
+        [ThreadStatic]
+        private static Frame syncCurrent;
+
+        [ThreadStatic]
+        private static Frame framePool;
+
+        [ThreadStatic]
+        private static int framePoolCount;
+
+        [ThreadStatic]
+        private static UnimetrySpan spanPool;
+
+        [ThreadStatic]
+        private static int spanPoolCount;
 
         /// <summary>
         /// Enables Native Core span export. Call after the native host is initialized.
@@ -29,7 +52,8 @@ namespace Unimetry.Internal
 
         public static void Clear()
         {
-            Slot.Value = null;
+            syncCurrent = null;
+            AsyncSlot.Value = null;
             resourceProvider = null;
             lock (BaggageGate)
             {
@@ -49,20 +73,23 @@ namespace Unimetry.Internal
 
         public static bool ExtractTraceParent(string header)
         {
-            if (!TryParseTraceParent(header, out var traceId, out var spanId))
+            if (!TryParseTraceParentBinary(header, out var high, out var low, out var spanId))
             {
                 return false;
             }
 
-            Slot.Value = new Frame
-            {
-                TraceId = traceId,
-                SpanId = spanId,
-                ParentSpanId = string.Empty,
-                Remote = true,
-                LocalOnly = false,
-                Previous = null,
-            };
+            var frame = RentFrame();
+            frame.TraceHigh = high;
+            frame.TraceLow = low;
+            frame.SpanId = spanId;
+            frame.ParentSpanId = 0;
+            frame.Remote = true;
+            frame.LocalOnly = false;
+            frame.PreviousSync = null;
+            frame.PreviousAsync = null;
+            frame.LinkedAsync = true;
+            syncCurrent = frame;
+            AsyncSlot.Value = frame;
             return true;
         }
 
@@ -116,7 +143,6 @@ namespace Unimetry.Internal
 
         private static void PushNativeBaggage(string key, string value)
         {
-            // Best-effort: managed baggage remains authoritative when native is not ready.
             NativeCoreHost.TrySetBaggage(key, value, out _);
         }
 
@@ -148,138 +174,295 @@ namespace Unimetry.Internal
 
         public static UnimetrySpan Start(string name)
         {
-            var parentTrace = string.Empty;
-            var parentSpan = string.Empty;
+            return Start(name, linkAsync: false);
+        }
+
+        /// <summary>
+        /// Starts a span under the current ambient context.
+        /// When <paramref name="linkAsync"/> is true, also writes <see cref="AsyncLocal{T}"/> so the
+        /// context follows <c>await</c> (same cost trade-off as Native Core <c>AmbientFlow.Async</c>).
+        /// Async linking continues automatically when the parent already lived in AsyncLocal.
+        /// </summary>
+        public static UnimetrySpan Start(string name, bool linkAsync)
+        {
+            var parent = CurrentFrame();
+            ulong parentHigh = 0;
+            ulong parentLow = 0;
+            ulong parentSpan = 0;
             var remote = false;
-            if (!TryReadActivity(out parentTrace, out parentSpan))
+            if (parent != null)
             {
-                var current = Slot.Value;
-                if (current != null)
+                // Local-only frames still nest with each other. Skip them only when starting a
+                // Native child so we never emit a parentSpanId that has no exported parent record.
+                var skipLocalParentForNative = parent.LocalOnly && !parent.Remote && recording;
+                if (!skipLocalParentForNative)
                 {
-                    // Pre-init / failed-start local frames are never exported. Linking a later
-                    // Native child to them leaves a parentSpanId with no parent record.
-                    if (current.LocalOnly && !current.Remote)
-                    {
-                        parentTrace = string.Empty;
-                        parentSpan = string.Empty;
-                        remote = false;
-                    }
-                    else
-                    {
-                        parentTrace = current.TraceId;
-                        parentSpan = current.SpanId;
-                        remote = current.Remote;
-                    }
+                    parentHigh = parent.TraceHigh;
+                    parentLow = parent.TraceLow;
+                    parentSpan = parent.SpanId;
+                    remote = parent.Remote;
                 }
             }
 
+            var continueAsync = linkAsync || AsyncSlot.Value != null;
             if (recording)
             {
-                return StartNative(name, parentTrace, parentSpan, remote);
+                return StartNative(name, parentHigh, parentLow, parentSpan, remote, continueAsync);
             }
 
-            return StartLocal(name, parentTrace, parentSpan);
+            return StartLocal(name, parentHigh, parentLow, parentSpan, continueAsync);
+        }
+
+        /// <summary>
+        /// Starts a span without reading or writing the ambient stack.
+        /// </summary>
+        public static UnimetrySpan StartExplicit(
+            string name,
+            ulong parentHigh,
+            ulong parentLow,
+            ulong parentSpan,
+            bool remote)
+        {
+            if (recording)
+            {
+                return StartNativeExplicit(name, parentHigh, parentLow, parentSpan, remote);
+            }
+
+            return StartLocalExplicit(name, parentHigh, parentLow, parentSpan);
         }
 
         public static void Complete(UnimetrySpan span)
         {
-            if (span == null || string.IsNullOrEmpty(span.SpanId))
+            if (span == null || span.SpanIdValue == 0)
             {
                 return;
             }
 
-            var current = Slot.Value;
-            if (current != null && string.Equals(current.SpanId, span.SpanId, StringComparison.Ordinal))
+            var frame = span.AmbientFrame;
+            if (frame != null)
             {
-                Slot.Value = current.Previous;
+                if (ReferenceEquals(syncCurrent, frame))
+                {
+                    syncCurrent = frame.PreviousSync;
+                }
+
+                if (frame.LinkedAsync && ReferenceEquals(AsyncSlot.Value, frame))
+                {
+                    AsyncSlot.Value = frame.PreviousAsync;
+                }
+
+                ReturnFrame(frame);
+                span.ClearAmbientFrame();
             }
 
-            // Local-only spans (started before Configure, or Native start failure) are context only.
             NativeRecordBridge.EndSpan(span.NativeHandle);
+            ReturnSpan(span);
         }
 
-        private static UnimetrySpan StartLocal(string name, string parentTrace, string parentSpan)
-        {
-            var traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
-            var spanId = IdGenerator.CreateSpanId();
-            Slot.Value = new Frame
-            {
-                TraceId = traceId,
-                SpanId = spanId,
-                ParentSpanId = parentSpan ?? string.Empty,
-                Remote = false,
-                LocalOnly = true,
-                Previous = Slot.Value,
-            };
-            var startNano = EventClock.UnixNano();
-            return new UnimetrySpan(
-                name,
-                traceId,
-                spanId,
-                parentSpan ?? string.Empty,
-                startNano,
-                resourceProvider?.Invoke());
-        }
-
-        private static UnimetrySpan StartNative(
+        private static UnimetrySpan StartLocal(
             string name,
-            string parentTrace,
-            string parentSpan,
+            ulong parentHigh,
+            ulong parentLow,
+            ulong parentSpan,
+            bool linkAsync)
+        {
+            ResolveLocalIds(parentHigh, parentLow, parentSpan, out var traceHigh, out var traceLow, out var resolvedParent);
+            var spanId = IdGenerator.CreateSpanIdValue();
+            var frame = RentFrame();
+            frame.TraceHigh = traceHigh;
+            frame.TraceLow = traceLow;
+            frame.SpanId = spanId;
+            frame.ParentSpanId = resolvedParent;
+            frame.Remote = false;
+            frame.LocalOnly = true;
+            frame.PreviousSync = syncCurrent;
+            frame.PreviousAsync = AsyncSlot.Value;
+            frame.LinkedAsync = linkAsync;
+            syncCurrent = frame;
+            if (linkAsync)
+            {
+                AsyncSlot.Value = frame;
+            }
+
+            var startNano = EventClock.UnixNano();
+            return RentSpan(
+                name,
+                traceHigh,
+                traceLow,
+                spanId,
+                resolvedParent,
+                startNano,
+                resourceProvider?.Invoke(),
+                0,
+                frame);
+        }
+
+        private static UnimetrySpan StartLocalExplicit(
+            string name,
+            ulong parentHigh,
+            ulong parentLow,
+            ulong parentSpan)
+        {
+            ResolveLocalIds(parentHigh, parentLow, parentSpan, out var traceHigh, out var traceLow, out var resolvedParent);
+            var spanId = IdGenerator.CreateSpanIdValue();
+            var startNano = EventClock.UnixNano();
+            return RentSpan(
+                name,
+                traceHigh,
+                traceLow,
+                spanId,
+                resolvedParent,
+                startNano,
+                resourceProvider?.Invoke(),
+                0,
+                frame: null);
+        }
+
+        private static void ResolveLocalIds(
+            ulong parentHigh,
+            ulong parentLow,
+            ulong parentSpan,
+            out ulong traceHigh,
+            out ulong traceLow,
+            out ulong resolvedParent)
+        {
+            if ((parentHigh | parentLow) == 0 || parentSpan == 0)
+            {
+                IdGenerator.CreateTraceIdParts(out traceHigh, out traceLow);
+                resolvedParent = 0;
+                return;
+            }
+
+            traceHigh = parentHigh;
+            traceLow = parentLow;
+            resolvedParent = parentSpan;
+        }
+
+        private static UnimetrySpan StartNativeExplicit(
+            string name,
+            ulong parentHigh,
+            ulong parentLow,
+            ulong parentSpan,
             bool remote)
         {
             if (!NativeRecordBridge.TryStartSpan(
                     name,
-                    parentTrace,
+                    parentHigh,
+                    parentLow,
                     parentSpan,
                     remote,
                     out var handle,
-                    out var traceId,
+                    out var traceHigh,
+                    out var traceLow,
                     out var spanId,
                     out var resolvedParent,
                     out var startNano))
             {
-                // Keep ambient context, but mark local-only so later children do not parent to it.
-                traceId = string.IsNullOrEmpty(parentTrace) ? IdGenerator.CreateTraceId() : parentTrace;
-                spanId = IdGenerator.CreateSpanId();
-                resolvedParent = parentSpan ?? string.Empty;
-                startNano = EventClock.UnixNano();
-                handle = 0;
-                Slot.Value = new Frame
-                {
-                    TraceId = traceId,
-                    SpanId = spanId,
-                    ParentSpanId = resolvedParent ?? string.Empty,
-                    Remote = false,
-                    LocalOnly = true,
-                    Previous = Slot.Value,
-                };
-                return new UnimetrySpan(
-                    name,
-                    traceId,
-                    spanId,
-                    resolvedParent ?? string.Empty,
-                    startNano,
-                    resourceProvider?.Invoke(),
-                    handle);
+                return StartLocalExplicit(name, parentHigh, parentLow, parentSpan);
             }
 
-            Slot.Value = new Frame
-            {
-                TraceId = traceId,
-                SpanId = spanId,
-                ParentSpanId = resolvedParent ?? string.Empty,
-                Remote = false,
-                LocalOnly = false,
-                Previous = Slot.Value,
-            };
-            return new UnimetrySpan(
+            return RentSpan(
                 name,
-                traceId,
+                traceHigh,
+                traceLow,
                 spanId,
-                resolvedParent ?? string.Empty,
+                resolvedParent,
                 startNano,
                 resourceProvider?.Invoke(),
-                handle);
+                handle,
+                frame: null);
+        }
+
+        private static UnimetrySpan StartNative(
+            string name,
+            ulong parentHigh,
+            ulong parentLow,
+            ulong parentSpan,
+            bool remote,
+            bool linkAsync)
+        {
+            if (!NativeRecordBridge.TryStartSpan(
+                    name,
+                    parentHigh,
+                    parentLow,
+                    parentSpan,
+                    remote,
+                    out var handle,
+                    out var traceHigh,
+                    out var traceLow,
+                    out var spanId,
+                    out var resolvedParent,
+                    out var startNano))
+            {
+                IdGenerator.CreateTraceIdParts(out traceHigh, out traceLow);
+                if ((parentHigh | parentLow) != 0 && parentSpan != 0)
+                {
+                    traceHigh = parentHigh;
+                    traceLow = parentLow;
+                    resolvedParent = parentSpan;
+                }
+                else
+                {
+                    resolvedParent = 0;
+                }
+
+                spanId = IdGenerator.CreateSpanIdValue();
+                startNano = EventClock.UnixNano();
+                handle = 0;
+                var failFrame = RentFrame();
+                failFrame.TraceHigh = traceHigh;
+                failFrame.TraceLow = traceLow;
+                failFrame.SpanId = spanId;
+                failFrame.ParentSpanId = resolvedParent;
+                failFrame.Remote = false;
+                failFrame.LocalOnly = true;
+                failFrame.PreviousSync = syncCurrent;
+                failFrame.PreviousAsync = AsyncSlot.Value;
+                failFrame.LinkedAsync = linkAsync;
+                syncCurrent = failFrame;
+                if (linkAsync)
+                {
+                    AsyncSlot.Value = failFrame;
+                }
+
+                return RentSpan(
+                    name,
+                    traceHigh,
+                    traceLow,
+                    spanId,
+                    resolvedParent,
+                    startNano,
+                    resourceProvider?.Invoke(),
+                    handle,
+                    failFrame);
+            }
+
+            var frame = RentFrame();
+            frame.TraceHigh = traceHigh;
+            frame.TraceLow = traceLow;
+            frame.SpanId = spanId;
+            frame.ParentSpanId = resolvedParent;
+            frame.Remote = false;
+            frame.LocalOnly = false;
+            frame.PreviousSync = syncCurrent;
+            frame.PreviousAsync = AsyncSlot.Value;
+            frame.LinkedAsync = linkAsync;
+            syncCurrent = frame;
+            if (linkAsync)
+            {
+                AsyncSlot.Value = frame;
+            }
+
+            return RentSpan(
+                name,
+                traceHigh,
+                traceLow,
+                spanId,
+                resolvedParent,
+                startNano,
+                resourceProvider?.Invoke(),
+                handle,
+                frame);
         }
 
         public static void ApplyToError(ref string traceId, ref string parentSpanId)
@@ -291,43 +474,65 @@ namespace Unimetry.Internal
                 return;
             }
 
-            var current = Slot.Value;
-            if (current == null || string.IsNullOrEmpty(current.TraceId))
+            var current = CurrentFrame();
+            if (current == null || (current.TraceHigh | current.TraceLow) == 0)
             {
                 return;
             }
 
-            traceId = current.TraceId;
-            parentSpanId = current.SpanId ?? string.Empty;
+            traceId = FormatTraceId(current.TraceHigh, current.TraceLow);
+            parentSpanId = FormatSpanId(current.SpanId);
         }
 
         public static bool TryParseTraceParent(string header, out string traceId, out string spanId)
         {
-            traceId = string.Empty;
-            spanId = string.Empty;
+            if (!TryParseTraceParentBinary(header, out var high, out var low, out var span))
+            {
+                traceId = string.Empty;
+                spanId = string.Empty;
+                return false;
+            }
+
+            traceId = FormatTraceId(high, low);
+            spanId = FormatSpanId(span);
+            return true;
+        }
+
+        private static bool TryParseTraceParentBinary(string header, out ulong high, out ulong low, out ulong spanId)
+        {
+            high = 0;
+            low = 0;
+            spanId = 0;
             if (string.IsNullOrWhiteSpace(header))
             {
                 return false;
             }
 
-            var parts = header.Trim().Split('-');
-            if (parts.Length != 4 || !string.Equals(parts[0], "00", StringComparison.Ordinal))
+            var text = header.Trim();
+            if (text.Length != 55 || text[2] != '-' || text[35] != '-' || text[52] != '-')
             {
                 return false;
             }
 
-            if (!IsHex(parts[1], 32) || !IsHex(parts[2], 16) || !IsHex(parts[3], 2))
+            if (text[0] != '0' || text[1] != '0')
             {
                 return false;
             }
 
-            if (IsAllZero(parts[1]) || IsAllZero(parts[2]))
+            const NumberStyles Hex = NumberStyles.AllowHexSpecifier;
+            if (!ulong.TryParse(text.Substring(3, 16), Hex, CultureInfo.InvariantCulture, out high)
+                || !ulong.TryParse(text.Substring(19, 16), Hex, CultureInfo.InvariantCulture, out low)
+                || !ulong.TryParse(text.Substring(36, 16), Hex, CultureInfo.InvariantCulture, out spanId)
+                || !byte.TryParse(text.Substring(53, 2), Hex, CultureInfo.InvariantCulture, out _))
             {
                 return false;
             }
 
-            traceId = parts[1];
-            spanId = parts[2];
+            if ((high | low) == 0 || spanId == 0)
+            {
+                return false;
+            }
+
             return true;
         }
 
@@ -383,7 +588,6 @@ namespace Unimetry.Internal
             }
 
             activityLookupDone = true;
-            // IL2CPP keeps these types through Runtime/link.xml when DiagnosticSource is present.
             var activityType = Type.GetType("System.Diagnostics.Activity, System.Diagnostics.DiagnosticSource");
             if (activityType == null)
             {
@@ -480,15 +684,112 @@ namespace Unimetry.Internal
             return true;
         }
 
-        private sealed class Frame
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Frame CurrentFrame()
         {
-            public string TraceId;
-            public string SpanId;
-            public string ParentSpanId;
+            return syncCurrent ?? AsyncSlot.Value;
+        }
+
+        private static Frame RentFrame()
+        {
+            var head = framePool;
+            if (head == null)
+            {
+                return new Frame();
+            }
+
+            framePool = head.PreviousSync;
+            framePoolCount--;
+            head.PreviousSync = null;
+            head.PreviousAsync = null;
+            head.LinkedAsync = false;
+            head.LocalOnly = false;
+            head.Remote = false;
+            head.TraceHigh = 0;
+            head.TraceLow = 0;
+            head.SpanId = 0;
+            head.ParentSpanId = 0;
+            return head;
+        }
+
+        private static void ReturnFrame(Frame frame)
+        {
+            if (frame == null)
+            {
+                return;
+            }
+
+            frame.PreviousAsync = null;
+            frame.LinkedAsync = false;
+            frame.LocalOnly = false;
+            frame.Remote = false;
+            if (framePoolCount >= MaxPooledFrames)
+            {
+                frame.PreviousSync = null;
+                return;
+            }
+
+            frame.PreviousSync = framePool;
+            framePool = frame;
+            framePoolCount++;
+        }
+
+        private static UnimetrySpan RentSpan(
+            string name,
+            ulong traceHigh,
+            ulong traceLow,
+            ulong spanId,
+            ulong parentSpanId,
+            long startUnixNano,
+            ResourceSnapshot resource,
+            ulong nativeHandle,
+            Frame frame)
+        {
+            var span = spanPool;
+            if (span != null)
+            {
+                spanPool = span.PoolNext;
+                spanPoolCount--;
+                span.Reset(name, traceHigh, traceLow, spanId, parentSpanId, startUnixNano, resource, nativeHandle, frame);
+                return span;
+            }
+
+            return new UnimetrySpan(name, traceHigh, traceLow, spanId, parentSpanId, startUnixNano, resource, nativeHandle, frame);
+        }
+
+        private static void ReturnSpan(UnimetrySpan span)
+        {
+            if (span == null || ReferenceEquals(span, UnimetrySpan.Inactive) || spanPoolCount >= MaxPooledSpans)
+            {
+                return;
+            }
+
+            span.PrepareForPool(spanPool);
+            spanPool = span;
+            spanPoolCount++;
+        }
+
+        internal static string FormatTraceId(ulong high, ulong low)
+        {
+            return high.ToString("x16") + low.ToString("x16");
+        }
+
+        internal static string FormatSpanId(ulong spanId)
+        {
+            return spanId.ToString("x16");
+        }
+
+        internal sealed class Frame
+        {
+            public ulong TraceHigh;
+            public ulong TraceLow;
+            public ulong SpanId;
+            public ulong ParentSpanId;
             public bool Remote;
-            /// <summary>True when this frame will never be exported (pre-Configure or Native start failure).</summary>
             public bool LocalOnly;
-            public Frame Previous;
+            public bool LinkedAsync;
+            public Frame PreviousSync;
+            public Frame PreviousAsync;
         }
     }
 }

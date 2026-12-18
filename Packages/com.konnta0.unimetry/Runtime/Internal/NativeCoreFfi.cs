@@ -14,7 +14,7 @@ namespace Unimetry.Internal
         internal const int ErrState = -1;
         internal const int ErrArgument = -2;
         internal const int ErrTimeout = -6;
-        internal const uint RequiredAbiVersion = 9;
+        internal const uint RequiredAbiVersion = 10;
         internal const int MaxResourceAttributes = 32;
 
         private const string DllName = "unimetry_core";
@@ -95,6 +95,22 @@ namespace Unimetry.Internal
             ulong startUnixNanos,
             AttrRaw* attributes,
             int attributeCount);
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_name_register(byte* name, int nameLen, uint* outId);
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_attr_set(
+            AttrRaw* attributes,
+            int attributeCount,
+            uint* outId);
+
+        [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int unimetry_event_emit_ids(
+            LogRecordRaw* record,
+            uint nameId,
+            ulong startUnixNanos,
+            uint attrSetId);
 
         [DllImport(ResolvedDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int unimetry_export_start_callback(ExportConfigRaw* config, UIntPtr send);

@@ -8,7 +8,7 @@
       "hash": "2e993ff18f28c931602a07292df0b0804eebef99"
     },
     "com.konnta0.unimetry": {
-      "version": "file:../../Packages/com.konnta0.unimetry",
+      "version": "file:../../../Packages/com.konnta0.unimetry",
       "depth": 0,
       "source": "local",
       "dependencies": {
