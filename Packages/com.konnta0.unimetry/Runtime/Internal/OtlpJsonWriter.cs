@@ -106,7 +106,7 @@ namespace Unimetry.Internal
                 var resource = resources[resourceIndex];
                 builder.Append("{\"resource\":{\"attributes\":");
                 AppendResourceAttributes(builder, resource);
-                builder.Append("},\"scopeLogs\":[{\"scope\":{\"name\":\"Unimetry\",\"version\":\"0.14.3\"},\"logRecords\":[");
+                builder.Append("},\"scopeLogs\":[{\"scope\":{\"name\":\"Unimetry\",\"version\":\"0.14.4\"},\"logRecords\":[");
                 var writtenLogs = 0;
                 for (var index = 0; index < errorCount; index++)
                 {
@@ -171,7 +171,7 @@ namespace Unimetry.Internal
                 var resource = resources[resourceIndex];
                 builder.Append("{\"resource\":{\"attributes\":");
                 AppendResourceAttributes(builder, resource);
-                builder.Append("},\"scopeSpans\":[{\"scope\":{\"name\":\"Unimetry\",\"version\":\"0.14.3\"},\"spans\":[");
+                builder.Append("},\"scopeSpans\":[{\"scope\":{\"name\":\"Unimetry\",\"version\":\"0.14.4\"},\"spans\":[");
                 var first = true;
                 for (var index = 0; index < items.Count; index++)
                 {
@@ -431,7 +431,7 @@ namespace Unimetry.Internal
             using var builder = new JsonText(1024 + metricCount * 768);
             builder.Append("{\"resourceMetrics\":[{\"resource\":{\"attributes\":");
             AppendResourceAttributes(builder, resource ?? ResourceSnapshot.FromOptions(options));
-            builder.Append("},\"scopeMetrics\":[{\"scope\":{\"name\":\"Unimetry\",\"version\":\"0.14.3\"},\"metrics\":[");
+            builder.Append("},\"scopeMetrics\":[{\"scope\":{\"name\":\"Unimetry\",\"version\":\"0.14.4\"},\"metrics\":[");
             var written = 0;
             if (options.CaptureBuiltInMetrics &&
                 !double.IsNaN(framesPerSecond) &&

@@ -4,6 +4,17 @@ Notable changes to Unimetry are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.4] - 2026-12-18
+
+### Added
+
+- `UnimetryTrace.StartExplicit(name, traceParent)` starts a span with an incoming W3C `traceparent` as its remote parent without changing the ambient context. An empty or invalid header starts a new root.
+- `UnimetryTrace.ExtractTraceParentScope(header)` returns a disposable scope that makes the incoming `traceparent` the parent of spans started inside it, including across `await`, and restores the previous context on dispose. Nested scopes are supported; an invalid header leaves the current context unchanged.
+
+### Deprecated
+
+- `UnimetryTrace.ExtractTraceParent(header)` is marked `[Obsolete]` because it replaces the ambient parent without a way to restore it. It keeps its previous behavior; use `ExtractTraceParentScope` or `StartExplicit(name, traceParent)` instead.
+
 ## [0.14.3] - 2026-12-18
 
 ### Added
@@ -127,7 +138,8 @@ Notable changes to Unimetry are documented in this file.
 
 - Added `UnimetryOptions.CaptureBuiltInMetrics` and the matching `UnimetrySettings` field. It defaults to enabled; disabling it stops and omits the built-in FPS, managed memory, and startup gauges without disabling application metrics.
 
-[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.3...HEAD
+[Unreleased]: https://github.com/konnta0/Unimetry/compare/v0.14.4...HEAD
+[0.14.4]: https://github.com/konnta0/Unimetry/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/konnta0/Unimetry/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/konnta0/Unimetry/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/konnta0/Unimetry/compare/v0.14.0...v0.14.1
