@@ -78,19 +78,36 @@ namespace Unimetry.Internal
                 return false;
             }
 
-            var frame = RentFrame();
-            frame.TraceHigh = high;
-            frame.TraceLow = low;
-            frame.SpanId = spanId;
-            frame.ParentSpanId = 0;
-            frame.Remote = true;
-            frame.LocalOnly = false;
-            frame.PreviousSync = null;
-            frame.PreviousAsync = null;
-            frame.LinkedAsync = true;
+            var frame = CreateRemoteFrame(high, low, spanId);
             syncCurrent = frame;
             AsyncSlot.Value = frame;
             return true;
+        }
+
+        public static IDisposable ExtractTraceParentScope(string header)
+        {
+            if (!TryParseTraceParentBinary(header, out var high, out var low, out var spanId))
+            {
+                return ExtractScope.Empty;
+            }
+
+            var frame = CreateRemoteFrame(high, low, spanId);
+            frame.Scoped = true;
+            frame.PreviousAsync = ActiveAsyncFrame(AsyncSlot.Value);
+            AsyncSlot.Value = frame;
+            return new ExtractScope(frame);
+        }
+
+        private static Frame CreateRemoteFrame(ulong high, ulong low, ulong spanId)
+        {
+            return new Frame
+            {
+                TraceHigh = high,
+                TraceLow = low,
+                SpanId = spanId,
+                Remote = true,
+                LinkedAsync = true,
+            };
         }
 
         public static void SetBaggage(string key, string value)
@@ -185,7 +202,8 @@ namespace Unimetry.Internal
         /// </summary>
         public static UnimetrySpan Start(string name, bool linkAsync)
         {
-            var parent = CurrentFrame();
+            var asyncParent = ActiveAsyncFrame(AsyncSlot.Value);
+            var parent = CurrentFrame(asyncParent);
             ulong parentHigh = 0;
             ulong parentLow = 0;
             ulong parentSpan = 0;
@@ -204,13 +222,13 @@ namespace Unimetry.Internal
                 }
             }
 
-            var continueAsync = linkAsync || AsyncSlot.Value != null;
+            var continueAsync = linkAsync || asyncParent != null;
             if (recording)
             {
-                return StartNative(name, parentHigh, parentLow, parentSpan, remote, continueAsync);
+                return StartNative(name, parentHigh, parentLow, parentSpan, remote, continueAsync, asyncParent);
             }
 
-            return StartLocal(name, parentHigh, parentLow, parentSpan, continueAsync);
+            return StartLocal(name, parentHigh, parentLow, parentSpan, continueAsync, asyncParent);
         }
 
         /// <summary>
@@ -248,10 +266,15 @@ namespace Unimetry.Internal
 
                 if (frame.LinkedAsync && ReferenceEquals(AsyncSlot.Value, frame))
                 {
-                    AsyncSlot.Value = frame.PreviousAsync;
+                    AsyncSlot.Value = ActiveAsyncFrame(frame.PreviousAsync);
                 }
 
-                ReturnFrame(frame);
+                // A captured ExecutionContext can still reference a scoped frame.
+                if (!frame.Scoped)
+                {
+                    ReturnFrame(frame);
+                }
+
                 span.ClearAmbientFrame();
             }
 
@@ -264,7 +287,8 @@ namespace Unimetry.Internal
             ulong parentHigh,
             ulong parentLow,
             ulong parentSpan,
-            bool linkAsync)
+            bool linkAsync,
+            Frame asyncParent)
         {
             ResolveLocalIds(parentHigh, parentLow, parentSpan, out var traceHigh, out var traceLow, out var resolvedParent);
             var spanId = IdGenerator.CreateSpanIdValue();
@@ -275,14 +299,7 @@ namespace Unimetry.Internal
             frame.ParentSpanId = resolvedParent;
             frame.Remote = false;
             frame.LocalOnly = true;
-            frame.PreviousSync = syncCurrent;
-            frame.PreviousAsync = AsyncSlot.Value;
-            frame.LinkedAsync = linkAsync;
-            syncCurrent = frame;
-            if (linkAsync)
-            {
-                AsyncSlot.Value = frame;
-            }
+            PushFrame(frame, linkAsync, asyncParent);
 
             var startNano = EventClock.UnixNano();
             return RentSpan(
@@ -379,7 +396,8 @@ namespace Unimetry.Internal
             ulong parentLow,
             ulong parentSpan,
             bool remote,
-            bool linkAsync)
+            bool linkAsync,
+            Frame asyncParent)
         {
             if (!NativeRecordBridge.TryStartSpan(
                     name,
@@ -416,14 +434,7 @@ namespace Unimetry.Internal
                 failFrame.ParentSpanId = resolvedParent;
                 failFrame.Remote = false;
                 failFrame.LocalOnly = true;
-                failFrame.PreviousSync = syncCurrent;
-                failFrame.PreviousAsync = AsyncSlot.Value;
-                failFrame.LinkedAsync = linkAsync;
-                syncCurrent = failFrame;
-                if (linkAsync)
-                {
-                    AsyncSlot.Value = failFrame;
-                }
+                PushFrame(failFrame, linkAsync, asyncParent);
 
                 return RentSpan(
                     name,
@@ -444,14 +455,7 @@ namespace Unimetry.Internal
             frame.ParentSpanId = resolvedParent;
             frame.Remote = false;
             frame.LocalOnly = false;
-            frame.PreviousSync = syncCurrent;
-            frame.PreviousAsync = AsyncSlot.Value;
-            frame.LinkedAsync = linkAsync;
-            syncCurrent = frame;
-            if (linkAsync)
-            {
-                AsyncSlot.Value = frame;
-            }
+            PushFrame(frame, linkAsync, asyncParent);
 
             return RentSpan(
                 name,
@@ -474,7 +478,7 @@ namespace Unimetry.Internal
                 return;
             }
 
-            var current = CurrentFrame();
+            var current = CurrentFrame(ActiveAsyncFrame(AsyncSlot.Value));
             if (current == null || (current.TraceHigh | current.TraceLow) == 0)
             {
                 return;
@@ -498,7 +502,7 @@ namespace Unimetry.Internal
             return true;
         }
 
-        private static bool TryParseTraceParentBinary(string header, out ulong high, out ulong low, out ulong spanId)
+        internal static bool TryParseTraceParentBinary(string header, out ulong high, out ulong low, out ulong spanId)
         {
             high = 0;
             low = 0;
@@ -685,9 +689,68 @@ namespace Unimetry.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Frame CurrentFrame()
+        private static Frame CurrentFrame(Frame asyncFrame)
         {
-            return syncCurrent ?? AsyncSlot.Value;
+            return asyncFrame != null && asyncFrame.Scoped ? asyncFrame : syncCurrent ?? asyncFrame;
+        }
+
+        private static Frame ActiveAsyncFrame(Frame frame)
+        {
+            while (frame != null && frame.ScopeDisposed)
+            {
+                frame = frame.PreviousAsync;
+            }
+
+            return frame;
+        }
+
+        private static void PushFrame(Frame frame, bool linkAsync, Frame asyncParent)
+        {
+            frame.PreviousAsync = asyncParent;
+            frame.LinkedAsync = linkAsync;
+            if (asyncParent != null && asyncParent.Scoped)
+            {
+                // Keep the scope and its children off the thread-static stack so an
+                // await cannot leave the originating thread with a stale parent.
+                frame.Scoped = true;
+            }
+            else
+            {
+                frame.PreviousSync = syncCurrent;
+                syncCurrent = frame;
+            }
+
+            if (linkAsync)
+            {
+                AsyncSlot.Value = frame;
+            }
+        }
+
+        private sealed class ExtractScope : IDisposable
+        {
+            public static readonly ExtractScope Empty = new ExtractScope(null);
+
+            private Frame frame;
+
+            public ExtractScope(Frame frame)
+            {
+                this.frame = frame;
+            }
+
+            public void Dispose()
+            {
+                var current = Interlocked.Exchange(ref frame, null);
+                if (current == null)
+                {
+                    return;
+                }
+
+                current.ScopeDisposed = true;
+                if (ReferenceEquals(AsyncSlot.Value, current))
+                {
+                    AsyncSlot.Value = ActiveAsyncFrame(current.PreviousAsync);
+                }
+            }
         }
 
         private static Frame RentFrame()
@@ -788,6 +851,8 @@ namespace Unimetry.Internal
             public bool Remote;
             public bool LocalOnly;
             public bool LinkedAsync;
+            public bool Scoped;
+            public volatile bool ScopeDisposed;
             public Frame PreviousSync;
             public Frame PreviousAsync;
         }

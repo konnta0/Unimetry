@@ -246,8 +246,8 @@ UnimetryClient.AddBreadcrumb("entered match");
 ## Traces, baggage, and metrics
 
 ```csharp
-UnimetryTrace.ExtractTraceParent(traceparentHeader);
 UnimetryTrace.SetBaggage("user.id", "player-1");
+using (UnimetryTrace.ExtractTraceParentScope(traceparentHeader))
 using (var span = UnimetryTrace.Start("match.load"))
 {
     var outgoing = UnimetryTrace.FormatTraceParent(span);
@@ -296,7 +296,7 @@ These handles use the existing `double` values and instrument semantics. Creatio
 
 Native OTLP/HTTP export (JSON and Protobuf) includes metric series attributes on each data point. Histograms also export `explicitBounds`, `min`, and `max` with bucket counts that satisfy the OTLP explicit-histogram shape. Attributes still identify series for aggregation inside Native; they are preserved on the wire.
 
-`ExtractTraceParent` accepts a W3C `traceparent`. `FormatTraceParent` writes the current span as `00-{trace}-{span}-01` for outgoing HTTP. Where `Activity.Current` has a trace, errors use that trace id and parent span. `Runtime/link.xml` keeps `Activity` for IL2CPP when `System.Diagnostics.DiagnosticSource` is present. Gameplay spans export as OTLP traces with status OK. Baggage is copied onto span attributes.
+`ExtractTraceParentScope` applies the incoming W3C `traceparent` within a disposable scope and restores the previous context when it closes. To start one span with a remote parent without changing the ambient context, use `StartExplicit(name, traceparentHeader)`. `FormatTraceParent` writes the current span as `00-{trace}-{span}-01` for outgoing HTTP. Where `Activity.Current` has a trace, errors use that trace id and parent span. `Runtime/link.xml` keeps `Activity` for IL2CPP when `System.Diagnostics.DiagnosticSource` is present. Gameplay spans export as OTLP traces with status OK. Baggage is copied onto span attributes.
 
 `CaptureMetrics` (default on) exports built-in gauges plus application counters, up/down counters, gauges, and histograms to `/v1/metrics`. The regular built-in gauges are `unity.fps`, `unity.memory.used_bytes`, and `unity.startup.duration_s`. Set `CaptureBuiltInMetrics = false` to stop those three measurements and omit them from export; application metrics and metric-limit counters remain enabled. `CaptureMetricLimitCounters` defaults to true and independently controls the one-shot delta counters `unimetry.metric.attribute_limit_reached` and `unimetry.metric.instrument_limit_reached`. A failed export retries a pending limit notification. When no application metrics, enabled built-in gauges, or enabled limit notifications are pending, the empty metrics request is skipped. The same settings are available in the `UnimetrySettings` asset under **Project Settings > Unimetry**. `AddCounter` accepts positive deltas and exports a monotonic delta sum. `AddUpDownCounter` accepts positive and negative deltas for additive current values. `RecordGauge` exports the latest value recorded before each flush. `RecordHistogram` accepts finite observations and uses the OpenTelemetry default explicit bucket boundaries. All application metric APIs accept typed `MetricAttribute` values, and each metric name plus canonical attribute set is aggregated as a separate time series. Keep attributes low-cardinality: `MaxAttributes` (default 4) controls how many unique attributes are retained per measurement, and `MaxInstruments` (default 128) controls how many distinct time series are retained per initialization. Measurements that would create another series are ignored, while known series continue to aggregate. A metric name has one fixed kind and unit. Metrics are aggregated between flushes; a failed request restores the batch for retry.
 

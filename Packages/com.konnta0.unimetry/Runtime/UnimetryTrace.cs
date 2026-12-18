@@ -71,10 +71,45 @@ namespace Unimetry
         }
 
         /// <summary>
+        /// Starts a span with the given W3C <c>traceparent</c> as its remote parent,
+        /// independently of the current ambient context.
+        /// An empty or invalid header starts a new root.
+        /// </summary>
+        /// <param name="name">Span name.</param>
+        /// <param name="traceParent">The incoming header value.</param>
+        /// <returns>A span that ends when disposed.</returns>
+        public static UnimetrySpan StartExplicit(string name, string traceParent)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return UnimetrySpan.Inactive;
+            }
+
+            if (!TraceContext.TryParseTraceParentBinary(traceParent, out var high, out var low, out var spanId))
+            {
+                return TraceContext.StartExplicit(name, 0, 0, 0, remote: false);
+            }
+
+            return TraceContext.StartExplicit(name, high, low, spanId, remote: true);
+        }
+
+        /// <summary>
+        /// Makes the incoming W3C <c>traceparent</c> the ambient parent until the returned scope is disposed.
+        /// The context flows across awaits. An empty or invalid header leaves the current context intact.
+        /// </summary>
+        /// <param name="header">The incoming header value.</param>
+        /// <returns>A scope to dispose after handling the incoming operation.</returns>
+        public static IDisposable ExtractTraceParentScope(string header)
+        {
+            return TraceContext.ExtractTraceParentScope(header);
+        }
+
+        /// <summary>
         /// Stores a W3C <c>traceparent</c> value as the current parent context.
         /// </summary>
         /// <param name="header">A header such as <c>00-{trace}-{span}-01</c>.</param>
         /// <returns><c>true</c> when the header is accepted.</returns>
+        [Obsolete("Use ExtractTraceParentScope(header) or StartExplicit(name, traceParent).")]
         public static bool ExtractTraceParent(string header)
         {
             return TraceContext.ExtractTraceParent(header);

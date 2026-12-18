@@ -246,8 +246,8 @@ UnimetryClient.AddBreadcrumb("entered match");
 ## トレース、baggage、メトリクス
 
 ```csharp
-UnimetryTrace.ExtractTraceParent(traceparentHeader);
 UnimetryTrace.SetBaggage("user.id", "player-1");
+using (UnimetryTrace.ExtractTraceParentScope(traceparentHeader))
 using (var span = UnimetryTrace.Start("match.load"))
 {
     var outgoing = UnimetryTrace.FormatTraceParent(span);
@@ -275,7 +275,7 @@ UnimetryMetric.RecordHistogram(
     new MetricAttribute("mode", "ranked"));
 ```
 
-`ExtractTraceParent` は W3C `traceparent` を受けます。`FormatTraceParent` は現在の span を outgoing HTTP 用の `00-{trace}-{span}-01` にします。`Activity.Current` にトレースがあるときは、その trace id と親 span をエラーに使います。`System.Diagnostics.DiagnosticSource` があるときは `Runtime/link.xml` が IL2CPP 向けに `Activity` を残します。ゲームプレイ span は status OK の OTLP trace として送ります。baggage は span attribute にコピーします。
+`ExtractTraceParentScope` は受信した W3C `traceparent` をスコープ内で親として使い、破棄時に元のコンテキストへ戻します。現在のコンテキストを変えずに受信ヘッダーを親とする span を 1 つ作るには、`StartExplicit(name, traceparentHeader)` を使います。`FormatTraceParent` は現在の span を outgoing HTTP 用の `00-{trace}-{span}-01` にします。`Activity.Current` にトレースがあるときは、その trace id と親 span をエラーに使います。`System.Diagnostics.DiagnosticSource` があるときは `Runtime/link.xml` が IL2CPP 向けに `Activity` を残します。ゲームプレイ span は status OK の OTLP trace として送ります。baggage は span attribute にコピーします。
 
 `CaptureMetrics` (既定オン) は内部gaugeに加え、アプリケーションの counter / up-down counter / gauge / histogram を `/v1/metrics` へ送ります。通常の内部gaugeは `unity.fps`、`unity.memory.used_bytes`、`unity.startup.duration_s` の3つです。`CaptureBuiltInMetrics = false` にするとこの3つの計測処理を停止し、送信もしません。アプリ独自メトリクスとメトリクス上限counterは引き続き有効です。`CaptureMetricLimitCounters` は既定でtrueであり、1回限りのDelta Counter `unimetry.metric.attribute_limit_reached` と `unimetry.metric.instrument_limit_reached` を独立して制御します。送信失敗時は保留中の上限通知を再試行します。アプリ独自メトリクス、有効な内部gauge、有効な上限通知のいずれも未記録なら、空のmetricsリクエストを省略します。同じ設定は **Project Settings > Unimetry** の `UnimetrySettings` assetでも指定できます。`AddCounter` は正の差分を単調増加のDelta Sumとして送信します。`AddUpDownCounter` は加減算される現在値向けに正負の差分を受け取ります。`RecordGauge` はflush前に記録された最新値を送信します。`RecordHistogram` は有限値をOpenTelemetryの既定明示境界で集計します。すべてのアプリケーションメトリクスAPIで型付きの `MetricAttribute` を指定でき、メトリクス名と正規化済み属性セットの組み合わせごとに別の時系列として集約します。カーディナリティを低く保つため、`MaxAttributes`（既定4）で1計測あたりに保持する一意な属性数を、`MaxInstruments`（既定128）で初期化ごとに保持する時系列数を指定できます。上限を超えて新しい時系列を作る計測は無視し、既存時系列への計測は引き続き集約します。同じメトリクス名のkindとunitは固定です。メトリクスはflush間で集約し、送信失敗時はバッチを戻して再試行します。
 
